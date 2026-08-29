@@ -178,7 +178,7 @@ class ButtonDrv : public AppTask
     // Button handlers
     CallbackListEntry* btn_callback_list = nullptr;
 
-    // Mutex for synchronizeation for callback list add/remove
+    // Mutex for synchronization for callback list add/remove
     RtosMutex mutex;
 
     // Ticks variable

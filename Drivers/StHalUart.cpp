@@ -51,6 +51,17 @@ Result StHalUart::DeInit()
 }
 
 // *****************************************************************************
+// ***   Public: SetBaudRate   *************************************************
+// *****************************************************************************
+Result StHalUart::SetBaudRate(uint32_t baud_rate)
+{
+  // Set stop bits
+  huart.Init.BaudRate = baud_rate;
+  // Update UART settings
+  return ((HAL_UART_Init(&huart) == HAL_OK) ? Result::RESULT_OK : Result::ERR_UART_GENERAL);
+}
+
+// *****************************************************************************
 // ***   Public: Read   ********************************************************
 // *****************************************************************************
 Result StHalUart::Read(uint8_t& value)

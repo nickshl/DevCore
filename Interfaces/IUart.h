@@ -84,6 +84,11 @@ class IUart
     virtual Result DeInit() {return Result::ERR_NOT_IMPLEMENTED;}
 
     // *************************************************************************
+    // ***   Public: SetBaudRate   *********************************************
+    // *************************************************************************
+    virtual Result SetBaudRate(uint32_t baud_rate)  {return Result::ERR_NOT_IMPLEMENTED;}
+
+    // *************************************************************************
     // ***   Public: Read   ****************************************************
     // *************************************************************************
     virtual Result Read(uint8_t& rx_byte) {return Result::ERR_NOT_IMPLEMENTED;}

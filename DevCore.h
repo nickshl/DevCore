@@ -129,6 +129,7 @@
 #include "Math/MedianListFilter.h"
 #include "Math/MedianSortFilter.h"
 #include "Math/RollingAverage.h"
+#include "Math/Decimal32.h"
 
 // ***   Tasks Headers   *******************************************************
 #include "Tasks/ButtonDrv.h"
