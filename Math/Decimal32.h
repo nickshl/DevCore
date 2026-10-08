@@ -364,9 +364,15 @@ class Decimal32
     // * decimals in the string and limited to EXP_MAX - extra decimals are
     // * cut(not rounded). Value out of range is clamped. Object isn't
     // * modified if the string doesn't contain a number.
-    bool FromString(const char* str)
+    // *
+    // * Returns the number of characters the number took, everything
+    // * included: leading spaces, sign, digits and decimal point. So the
+    // * result is zero(false) if there is no number, and str + result points
+    // * to the first character after the number otherwise - a caller parsing
+    // * a list can check the separator and go on from there.
+    uint32_t FromString(const char* str)
     {
-      bool result = false;
+      uint32_t result = 0u;
 
       // Check pointer before use
       if(str != nullptr)
@@ -427,7 +433,8 @@ class Decimal32
         {
           if(negative) val = -val;
           Pack(val, exp);
-          result = true;
+          // Parsing stopped at the first character that isn't part of the number
+          result = (uint32_t)(p - str);
         }
         else
         {
@@ -437,6 +444,35 @@ class Decimal32
 
       // Return result
       return result;
+    }
+
+    // *************************************************************************
+    // ***   ToFixedPoint   ****************************************************
+    // *************************************************************************
+    // * Value as a whole number of 1/scaler units - the opposite of the
+    // * constructor with scaler: 12.700 with scaler 1000 gives 12700.
+    // *
+    // * Result is exact if the number has no more decimals than the scaler.
+    // * Extra decimals are cut(not rounded), the same way ToString() and
+    // * FromString() do it: 1.2345 with scaler 1000 gives 1234. Result out of
+    // * int32_t range is clamped.
+    int32_t ToFixedPoint(uint32_t scal) const
+    {
+      // Scaler of the number itself
+      uint32_t own_scal = GetScaler();
+      // If scalers are the same(the usual case) mantissa is the result
+      int64_t val = GetMantissa();
+      // Otherwise it has to be rescaled. Mantissa has 29 bits, so the
+      // product with any 32-bit scaler fits into int64_t.
+      if(own_scal != scal)
+      {
+        val = (val * (int64_t)scal) / (int64_t)own_scal;
+        // Clamp to the result range
+        if(val > INT32_MAX) val = INT32_MAX;
+        if(val < INT32_MIN) val = INT32_MIN;
+      }
+      // Return result
+      return (int32_t)val;
     }
 
     // *************************************************************************
