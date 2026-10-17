@@ -18,6 +18,11 @@
 // *****************************************************************************
 // ***   Includes   ************************************************************
 // *****************************************************************************
+#include "DevCfg.h"
+
+// This wrapper is compiled only when DevCfgUsr.h selects it
+#if defined(FREERTOS_WRAPPER)
+
 #include "RtosMutex.h"
 #include "Rtos.h"
 
@@ -41,7 +46,7 @@ RtosMutex::RtosMutex()
 // *****************************************************************************
 RtosMutex::~RtosMutex()
 {
-  if(mutex == nullptr)
+  if(mutex != nullptr)
   {
     vSemaphoreDelete(mutex);
   }
@@ -137,3 +142,5 @@ bool RtosMutex::IsTakenByCurrentTask(void)
   // Return result
   return result;
 }
+
+#endif

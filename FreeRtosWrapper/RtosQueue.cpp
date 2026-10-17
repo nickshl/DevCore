@@ -18,6 +18,11 @@
 // *****************************************************************************
 // ***   Includes   ************************************************************
 // *****************************************************************************
+#include "DevCfg.h"
+
+// This wrapper is compiled only when DevCfgUsr.h selects it
+#if defined(FREERTOS_WRAPPER)
+
 #include "RtosQueue.h"
 #include "Rtos.h"
 
@@ -375,3 +380,5 @@ Result RtosQueue::Peek(void* item, uint32_t timeout_ms) const
 
   return result;
 }
+
+#endif

@@ -67,6 +67,15 @@
 // *****************************************************************************
 #include "DevCfgUsr.h"
 
+// Display update modes: DevCfgUsr.h have to define one or both of them.
+// Draw functions of the mode that isn't defined are not compiled at all:
+// USE_UPDATE_TOP_BOTTOM - DrawInBufW() of every visual object, screen lines
+// USE_UPDATE_LEFT_RIGHT - DrawInBufH() of every visual object, screen columns
+// With both, DisplayDrv::SetUpdateMode() selects one at run time.
+#if !defined(USE_UPDATE_TOP_BOTTOM) && !defined(USE_UPDATE_LEFT_RIGHT)
+  #error "Define USE_UPDATE_TOP_BOTTOM and/or USE_UPDATE_LEFT_RIGHT in DevCfgUsr.h"
+#endif
+
 // *****************************************************************************
 // ***   Other includes   ******************************************************
 // *****************************************************************************
@@ -117,8 +126,26 @@
   #define SOUND_DRV_TASK_PRIORITY (RTOS_IDLE_TASK_PRIORITY + 2u)
 #endif
 
+// *****************************************************************************
+// ***   Display debug info: position, color and font   ************************
+// *****************************************************************************
+// Used with DISPLAY_DEBUG_INFO: screen position of the top left corner of the
+// text, its color and one of the built-in fonts
+#if !defined(DISPLAY_DEBUG_INFO_X)
+  #define DISPLAY_DEBUG_INFO_X (0)
+#endif
+#if !defined(DISPLAY_DEBUG_INFO_Y)
+  #define DISPLAY_DEBUG_INFO_Y (0)
+#endif
+#if !defined(DISPLAY_DEBUG_INFO_COLOR)
+  #define DISPLAY_DEBUG_INFO_COLOR COLOR_MAGENTA
+#endif
+#if !defined(DISPLAY_DEBUG_INFO_FONT)
+  #define DISPLAY_DEBUG_INFO_FONT Font_4x6
+#endif
+
 // Timer Task priority should be high. Otherwise if some task with highest
-// priority will take over for long enough period, timer task wont be able to
+// priority will take over for long enough period, timer task won't be able to
 // call timer callback for AppTask. If AppTask will not receive timer message
 // within two times of timer period it will error out(queue empty error).
 #if (RTOS_TIMER_TASK_PRIORITY != (RTOS_MAX_PRIORITIES - 1u))
@@ -215,40 +242,40 @@ enum Color
   COLOR_LIGHTGREY       = 0x18C6, // 192, 192, 192
   COLOR_WHITE           = 0xFFFF, // 255, 255, 255
 
-  COLOR_VERYDARKRED     = 0x0018, //  32,   0,   0
-  COLOR_DARKRED         = 0x0038, //  64,   0,   0
-  COLOR_MEDIUMRED       = 0x0078, // 128,   0,   0
-  COLOR_LIGHTRED        = 0x00B8, // 192,   0,   0
+  COLOR_VERYDARKRED     = 0x0020, //  32,   0,   0
+  COLOR_DARKRED         = 0x0040, //  64,   0,   0
+  COLOR_MEDIUMRED       = 0x0080, // 128,   0,   0
+  COLOR_LIGHTRED        = 0x00C0, // 192,   0,   0
   COLOR_RED             = 0x00F8, // 255,   0,   0
 
-  COLOR_VERYDARKGREEN   = 0xE000, //   0,  32,   0
-  COLOR_DARKGREEN       = 0xE001, //   0,  64,   0
-  COLOR_MEDIUMGREEN     = 0xE003, //   0, 128,   0
-  COLOR_LIGHTGREEN      = 0xE005, //   0, 192,   0
+  COLOR_VERYDARKGREEN   = 0x0001, //   0,  32,   0
+  COLOR_DARKGREEN       = 0x0002, //   0,  64,   0
+  COLOR_MEDIUMGREEN     = 0x0004, //   0, 128,   0
+  COLOR_LIGHTGREEN      = 0x0006, //   0, 192,   0
   COLOR_GREEN           = 0xE007, //   0, 255,   0
 
-  COLOR_VERYDARKBLUE    = 0x0300, //   0,   0,  32
-  COLOR_DARKBLUE        = 0x0700, //   0,   0,  64
-  COLOR_MEDIUMBLUE      = 0x0F00, //   0,   0, 128
-  COLOR_LIGHTBLUE       = 0x1700, //   0,   0, 192
+  COLOR_VERYDARKBLUE    = 0x0400, //   0,   0,  32
+  COLOR_DARKBLUE        = 0x0800, //   0,   0,  64
+  COLOR_MEDIUMBLUE      = 0x1000, //   0,   0, 128
+  COLOR_LIGHTBLUE       = 0x1800, //   0,   0, 192
   COLOR_BLUE            = 0x1F00, //   0,   0, 255
 
-  COLOR_VERYDARKYELLOW  = 0xE018, //  32,  32,   0
-  COLOR_DARKYELLOW      = 0xE039, //  64,  64,   0
-  COLOR_MEDIUMYELLOW    = 0xE07B, // 128, 128,   0
-  COLOR_LIGHTYELLOW     = 0xE0BD, // 192, 192,   0
+  COLOR_VERYDARKYELLOW  = 0x0021, //  32,  32,   0
+  COLOR_DARKYELLOW      = 0x0042, //  64,  64,   0
+  COLOR_MEDIUMYELLOW    = 0x0084, // 128, 128,   0
+  COLOR_LIGHTYELLOW     = 0x00C6, // 192, 192,   0
   COLOR_YELLOW          = 0xE0FF, // 255, 255,   0
 
-  COLOR_VERYDARKCYAN    = 0xE300, //   0,  32,  32
-  COLOR_DARKCYAN        = 0xE701, //   0,  64,  64
-  COLOR_MEDIUMCYAN      = 0xEF03, //   0, 128, 128
-  COLOR_LIGHTCYAN       = 0xF705, //   0, 192, 192
+  COLOR_VERYDARKCYAN    = 0x0401, //   0,  32,  32
+  COLOR_DARKCYAN        = 0x0802, //   0,  64,  64
+  COLOR_MEDIUMCYAN      = 0x1004, //   0, 128, 128
+  COLOR_LIGHTCYAN       = 0x1806, //   0, 192, 192
   COLOR_CYAN            = 0xFF07, //   0, 255, 255
 
-  COLOR_VERYDARKMAGENTA = 0x0318, //  32,   0,  32
-  COLOR_DARKMAGENTA     = 0x0738, //  64,   0,  64
-  COLOR_MEDIUMMAGENTA   = 0x0F78, // 128,   0, 128
-  COLOR_LIGHTMAGENTA    = 0x17B8, // 192,   0, 192
+  COLOR_VERYDARKMAGENTA = 0x0420, //  32,   0,  32
+  COLOR_DARKMAGENTA     = 0x0840, //  64,   0,  64
+  COLOR_MEDIUMMAGENTA   = 0x1080, // 128,   0, 128
+  COLOR_LIGHTMAGENTA    = 0x18C0, // 192,   0, 192
   COLOR_MAGENTA         = 0x1FF8, // 255,   0, 255
 };
 #elif defined(COLOR_3BIT)
@@ -275,7 +302,7 @@ enum Color
 #endif
 
 // *****************************************************************************
-// ***   Macroses   ************************************************************
+// ***   Macros   **************************************************************
 // *****************************************************************************
 
 // Number of array elements

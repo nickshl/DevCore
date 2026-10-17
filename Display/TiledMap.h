@@ -75,12 +75,16 @@ class TiledMap : public VisObject
     // *************************************************************************
     // ***   Put line in buffer   **********************************************
     // *************************************************************************
-    virtual void DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t y = 0);
+#if defined(USE_UPDATE_TOP_BOTTOM)
+    virtual void DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x = 0);
+#endif
 
     // *************************************************************************
     // ***   Put line in buffer   **********************************************
     // *************************************************************************
-    virtual void DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t x = 0);
+#if defined(USE_UPDATE_LEFT_RIGHT)
+    virtual void DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y = 0);
+#endif
 
     // *************************************************************************
     // ***   Scroll tiled map   ************************************************

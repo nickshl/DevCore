@@ -43,12 +43,21 @@
 // times more memory
 #define DISPLAY_MAX_BUF_LEN 320u
 
+// Display update modes, at least one have to be defined. Top to Bottom draws
+// the screen line by line (DrawInBufW() of every visual object). Left to Right
+// draws it column by column (DrawInBufH()), which suits drawing like an
+// oscilloscope trace: a column takes its data by index. Draw functions of a
+// mode that isn't defined are not compiled, which saves flash. With both
+// defined, DisplayDrv::SetUpdateMode() selects one at run time.
+#define USE_UPDATE_TOP_BOTTOM
+//#define USE_UPDATE_LEFT_RIGHT
+
 // Color depth used by display
 //#define COLOR_24BIT
 //#define COLOR_16BIT
 //#define COLOR_3BIT
 
-// By uncommentimng this line, display task will update only specific area than
+// By uncommenting this line, display task will update only specific area that
 // have to be updated
 //#define UPDATE_AREA_ENABLED
 
@@ -62,6 +71,13 @@
 //#define DISPLAY_DEBUG_INFO
 //#define DISPLAY_DEBUG_AREA
 //#define DISPLAY_DEBUG_TOUCH
+
+// FPS text of DISPLAY_DEBUG_INFO: screen position of its top left corner,
+// color and one of the built-in fonts. Defaults are the values below.
+//#define DISPLAY_DEBUG_INFO_X     (0)
+//#define DISPLAY_DEBUG_INFO_Y     (0)
+//#define DISPLAY_DEBUG_INFO_COLOR COLOR_MAGENTA
+//#define DISPLAY_DEBUG_INFO_FONT  Font_4x6
 
 // *****************************************************************************
 // ***   Break() macro   *******************************************************

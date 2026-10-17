@@ -18,6 +18,10 @@
 // *****************************************************************************
 // ***   Includes   ************************************************************
 // *****************************************************************************
+#include "DevCfg.h"
+
+// This wrapper is compiled only when DevCfgUsr.h selects it
+#if defined(FREERTOS_WRAPPER)
 
 #include "RtosTick.h"
 #include "Rtos.h"
@@ -125,3 +129,4 @@ uint32_t RtosTick::TicksToMs(uint32_t ticks)
   return(ticks * portTICK_PERIOD_MS);
 }
 
+#endif

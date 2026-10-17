@@ -173,7 +173,7 @@ bool XPT2046::GetXY(int32_t& x, int32_t& y)
     // Calculate Y
     y = ((y * COEF) / ky) + by;
   }
-  // Convert raw coordinates to coorinates including rotation
+  // Convert raw coordinates to coordinates including rotation
   if(ret)
   {
     int32_t tmp = 0u;
@@ -197,7 +197,7 @@ bool XPT2046::GetXY(int32_t& x, int32_t& y)
         y = tmp;
         break;
 
-      case ITouchscreen::ROTATION_TOP: // Intational fall trough - for TOP rotation we should't do anythyng
+      case ITouchscreen::ROTATION_TOP: // Intentional fall through - for TOP rotation we shouldn't do anything
       default:
         break;
     }

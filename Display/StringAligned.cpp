@@ -36,7 +36,7 @@ StringAligned::StringAligned(const char* str, alignment_t algnmnt, int32_t x, in
 // *****************************************************************************
 StringAligned::StringAligned(const char* str, alignment_t algnmnt, int32_t x, int32_t y, uint32_t w, color_t tc, color_t bgc, Font& font)
 {
-  SetParams(str, algnmnt, x, y, tc, bgc, font);
+  SetParams(str, algnmnt, x, y, w, tc, bgc, font);
 }
 
 // *****************************************************************************
@@ -239,11 +239,12 @@ void StringAligned::Printf(const char* format, ...)
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
 void StringAligned::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
   // Pointer to string. Will increment for get characters. Placed there because
   // of SetStringPtr() function existence.
-  register const char* str = string;
+  const char* str = string;
 
   // Draw only if needed
   if((line >= y_start) && (line <= y_end) && (str != nullptr) && (font_ptr != nullptr))
@@ -273,9 +274,23 @@ void StringAligned::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t st
     if(visible_x_start < 0) visible_x_start = 0;
     if(visible_x_end >= n) visible_x_end = n - 1;
 
-    // While we have symbols and still didn't reach object end
-    while((*str != '\0') && (x < visible_x_end))
+    // Background fills whole object width, not only the text
+    if(transpatent_bg == false)
     {
+      for(int32_t i = visible_x_start; i <= visible_x_end; i++) buf[i] = bg_color;
+    }
+
+    // While we have symbols and still didn't pass object end. Symbol that
+    // starts in the last visible column have to be drawn too.
+    while((*str != '\0') && (x <= visible_x_end))
+    {
+      // Skip symbols before visible area
+      if(x + (int32_t)(GetFontW() * scale) <= visible_x_start)
+      {
+        x += GetFontW() * scale;
+        str++;
+        continue;
+      }
       uint32_t b = 0;
       uint32_t w = 0;
       // Get pointer to character data
@@ -290,21 +305,10 @@ void StringAligned::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t st
       {
         for(uint8_t i = 0u; i < scale; i++)
         {
-          // Put color in buffer only if visible
-          if((x >= visible_x_start) && (x <= visible_x_end))
+          // Put color in buffer only if visible (background is already there)
+          if((x >= visible_x_start) && (x <= visible_x_end) && ((b&1) == 1))
           {
-            if((b&1) == 1)
-            {
-              buf[x] = txt_color;
-            }
-            else if(transpatent_bg == false)
-            {
-              buf[x] = bg_color;
-            }
-            else
-            {
-              // Empty statement
-            }
+            buf[x] = txt_color;
           }
           x++;
         }
@@ -315,58 +319,78 @@ void StringAligned::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t st
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
-void StringAligned::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void StringAligned::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
 {
   // Pointer to string
-  register const char* str = string;
+  const char* str = string;
 
   // Draw only if needed
-  if((row >= x_start) && (row <= x_end) && (str != nullptr) && (font_ptr != nullptr))
+  if((column >= x_start) && (column <= x_end) && (str != nullptr) && (font_ptr != nullptr))
   {
-    // Find line in symbol
-    int16_t start = y_start - start_y;
-    // Find line in symbol
-    int16_t line = (row - x_start);
-
-    if(line >= 0)
+    // Background fills whole object, not only the text
+    if(transpatent_bg == false)
     {
-      // Get symbol
-      uint8_t c = str[line / GetFontW()];
-      // Get pointer to character data
-      const uint8_t* char_ptr = font_ptr->GetCharGataPtr(c);
-      // Find line in symbol
-      line %= GetFontW();
-      // Index to symbol in data array
-      uint16_t bytes_per_line = GetFontBytePerChar() / GetFontH();
-      // Get symbols lines
-      for(int32_t i = 0; i < (int32_t)GetFontH(); i++)
+      int32_t from = y_start - start_y;
+      int32_t to = y_end - start_y;
+      if(from < 0) from = 0;
+      if(to >= n) to = n - 1;
+      for(int32_t i = from; i <= to; i++) buf[i] = bg_color;
+    }
+    // Width of one symbol in pixels
+    int32_t char_w = GetFontW() * scale;
+    // Column inside the text: the same alignment as in DrawInBufW()
+    int32_t col = column - x_start;
+    if(alignment == CENTER)
+    {
+      col -= (width - length_pixels) / 2;
+    }
+    else if(alignment == RIGHT)
+    {
+      col -= width - length_pixels;
+    }
+    else
+    {
+      ; // Do nothing
+    }
+    // Column before the text - nothing to draw
+    if(col >= 0)
+    {
+      // Find symbol, but don't go after the end of string
+      for(int32_t i = col / char_w; (i > 0) && (*str != '\0'); i--) str++;
+      // Draw only if symbol exist
+      if(*str != '\0')
       {
-        if((start+i > 0) && (start+i < n))
+        // Get pointer to character data
+        const uint8_t* char_ptr = font_ptr->GetCharGataPtr(*str);
+        // Column inside the symbol
+        uint32_t cx = (col % char_w) / scale;
+        // Bytes per one symbol line
+        uint32_t bytes_per_line = GetFontBytePerChar() / GetFontH();
+        // Current Y position in buffer
+        int32_t y = y_start - start_y;
+        // Get symbols lines
+        for(uint32_t i = 0u; i < GetFontH(); i++)
         {
-          // Find byte that contains line data
-          uint8_t b = char_ptr[i * bytes_per_line + line/8u];
-          // Draw a pixel
-          if(b & (1u << (line%8u)))
+          // Find bit of this column in the symbol line
+          bool dot = ((char_ptr[i * bytes_per_line + cx / 8u] >> (cx % 8u)) & 1u) != 0u;
+          for(uint8_t k = 0u; k < scale; k++)
           {
-            buf[start+i] = txt_color;
-          }
-          else if(transpatent_bg == false)
-          {
-            buf[start+i] = bg_color;
-          }
-          else
-          {
-            // Empty statement
+            // Put color in buffer only if visible
+            if(dot && (y >= 0) && (y < n)) buf[y] = txt_color;
+            y++;
           }
         }
       }
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Private:  SetString   *************************************************

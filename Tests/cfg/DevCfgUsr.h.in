@@ -1,0 +1,95 @@
+// *****************************************************************************
+// @file DevCfgUsr.h
+// @author Nicolai Shlapunov
+//
+// @details DevCore: User configuration of the PC tests
+//
+// @section COPYRIGHT
+//
+//  Copyright (c) 2026, Devtronic & Nicolai Shlapunov
+//  All rights reserved.
+//
+// @section LICENSE
+//
+//  SPDX-License-Identifier: BSD-3-Clause
+//
+//  Software License Agreement (BSD 3-Clause License)
+//
+//  Redistribution and use in source and binary forms, with or without
+//  modification, are permitted provided that the following conditions are met:
+//
+//  1. Redistributions of source code must retain the above copyright notice,
+//     this list of conditions and the following disclaimer.
+//
+//  2. Redistributions in binary form must reproduce the above copyright notice,
+//     this list of conditions and the following disclaimer in the documentation
+//     and/or other materials provided with the distribution.
+//
+//  3. Neither the name of Devtronic nor the names of its contributors may be
+//     used to endorse or promote products derived from this software without
+//     specific prior written permission.
+//
+//  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+//  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+//  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+//  ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+//  LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+//  CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+//  SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+//  INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+//  CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+//  ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+//  POSSIBILITY OF SUCH DAMAGE.
+//
+// @section SUPPORT
+//
+//  Devtronic invests time and resources providing this open source code,
+//  please support Devtronic and open-source hardware/software by
+//  donations and/or purchasing products from Devtronic.
+//
+// *****************************************************************************
+#ifndef DevCfgUsr_h
+#define DevCfgUsr_h
+
+// *****************************************************************************
+// ***   Includes   ************************************************************
+// *****************************************************************************
+#include <cstdint>
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+
+// *****************************************************************************
+// ***   RTOS wrapper   ********************************************************
+// *****************************************************************************
+
+// Tests run on the C++ standard library threads
+#define STD_RTOS_WRAPPER
+
+// *****************************************************************************
+// ***   Display configuration   ***********************************************
+// *****************************************************************************
+
+// Update modes: both, unless the build selects one (CMakeLists.txt does for
+// the single mode builds)
+#if !defined(USE_UPDATE_TOP_BOTTOM) && !defined(USE_UPDATE_LEFT_RIGHT)
+  #define USE_UPDATE_TOP_BOTTOM
+  #define USE_UPDATE_LEFT_RIGHT
+#endif
+
+// Color depth is selected by the build: COLOR_24BIT or COLOR_16BIT
+
+// Display line buffer: longer than any line of the test displays
+#define DISPLAY_MAX_BUF_LEN 1024
+
+// Tests use update areas. MULTIPLE_UPDATE_AREAS is selected by the build.
+#define UPDATE_AREA_ENABLED
+
+// *****************************************************************************
+// ***   Break() macro   *******************************************************
+// *****************************************************************************
+
+// A test stops at the first fatal error and tells where it happened
+#define Break() do {fprintf(stderr, "Break() at %s:%d\n", __FILE__, __LINE__); abort();} while(0)
+
+#endif

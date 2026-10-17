@@ -18,6 +18,11 @@
 // *****************************************************************************
 // ***   Includes   ************************************************************
 // *****************************************************************************
+#include "DevCfg.h"
+
+// This wrapper is compiled only when DevCfgUsr.h selects it
+#if defined(FREERTOS_WRAPPER)
+
 #include "RtosRecursiveMutex.h"
 #include "Rtos.h"
 
@@ -48,7 +53,7 @@ RtosRecursiveMutex::RtosRecursiveMutex()
 // *****************************************************************************
 RtosRecursiveMutex::~RtosRecursiveMutex()
 {
-  if(mutex == nullptr)
+  if(mutex != nullptr)
   {
     vSemaphoreDelete(mutex);
   }
@@ -122,5 +127,7 @@ Result RtosRecursiveMutex::Release()
   // Return result
   return result;
 }
+
+#endif
 
 #endif

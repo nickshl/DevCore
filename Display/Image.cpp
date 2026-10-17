@@ -70,34 +70,37 @@ void Image::SetImage(const ImageDesc& img_dsc)
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
 void Image::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
   // Draw only if needed
   if((line >= y_start) && (line <= y_end) && (img != nullptr))
   {
-    // Find idx in the image buffer
-    uint32_t idx = (line - y_start) * width;
     // Find start x position
     int32_t start = x_start - start_x;
     // Prevent write in memory before buffer
-    if(start < 0)
-    {
-      // Minus minus - plus
-      idx -= start;
-      start = 0;
-    }
-    // Find start x position
+    if(start < 0) start = 0;
+    // Find end x position
     int32_t end = x_end - start_x;
     // Prevent buffer overflow
     if(end >= n) end = n - 1;
+    // Image column of the first drawn pixel
+    int32_t col = start + start_x - x_start;
+    // Find idx in the image buffer
+    uint32_t idx = (line - y_start) * width;
     // Delta for cycle increment/decrement
     int32_t delta = 1;
-    // Flip horizontally if needed
+    // Flip horizontally if needed: first drawn pixel is taken from the
+    // mirrored column, then cycle goes to the left in the image
     if(hor_mirror)
     {
-      idx += end - start;
+      idx += width - 1 - col;
       // Set delta to minus one for decrement cycle
       delta = -1;
+    }
+    else
+    {
+      idx += col;
     }
     // Draw image
     if(palette != nullptr)
@@ -132,30 +135,64 @@ void Image::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
-void Image::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void Image::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
 {
   // Draw only if needed
-  if((row >= x_start) && (row <= x_end))
+  if((column >= x_start) && (column <= x_end) && (img != nullptr))
   {
-    // Find start x position
+    // Find start y position
     int32_t start = y_start - start_y;
     // Prevent write in memory before buffer
     if(start < 0) start = 0;
-    // Find start x position
+    // Find end y position
     int32_t end = y_end - start_y;
     // Prevent buffer overflow
     if(end >= n) end = n - 1;
-    // Have sense draw only if end pointer in buffer
-    if(end > 0)
+    // Image column: mirrored if needed
+    int32_t col = column - x_start;
+    if(hor_mirror) col = width - 1 - col;
+    // Find idx in the image buffer for the first drawn pixel
+    uint32_t idx = (start + start_y - y_start) * width + col;
+    // Draw image
+    if(palette != nullptr)
     {
-      // Not implemented yet
+      // Get pointer to palette image data
+      uint8_t* p_img = (uint8_t*)img;
+      // Pixels data copy cycle
+      for(int32_t i = start; i <= end; i++)
+      {
+        // Get pixel data
+        color_t data = palette[p_img[idx]];
+        // Next line of the image
+        idx += width;
+        // If not transparent - output to buffer
+        if((int32_t)data != transparent_color) buf[i] = data;
+      }
+    }
+    else
+    {
+      // Get pointer to image data
+      color_t* p_img = (color_t*)img;
+      // Pixels data copy cycle
+      for(int32_t i = start; i <= end; i++)
+      {
+        // Get pixel data
+        color_t data = p_img[idx];
+        // Next line of the image
+        idx += width;
+        // If not transparent - output to buffer
+        if((int32_t)data != transparent_color) buf[i] = data;
+      }
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // *****************************************************************************
@@ -235,6 +272,7 @@ void ImagePalette::SetImage(const uint8_t* p_img, int32_t w, int32_t h, const co
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
 void ImagePalette::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
   // Draw only if needed
@@ -244,8 +282,8 @@ void ImagePalette::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t sta
     int32_t end = x_end - start_x;
     // Prevent buffer overflow
     if(end >= n) end = n - 1;
-    // Have sense draw only if end pointer in buffer
-    if(end > 0)
+    // Have sense draw only if end pointer in buffer (index 0 is in the buffer)
+    if(end >= 0)
     {
       // Find idx in the image buffer
       uint32_t idx = (line - y_start) * width;
@@ -265,30 +303,35 @@ void ImagePalette::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t sta
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
-void ImagePalette::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void ImagePalette::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
 {
   // Draw only if needed
-  if((row >= x_start) && (row <= x_end) && (img != nullptr) && (palette != nullptr))
+  if((column >= x_start) && (column <= x_end) && (img != nullptr) && (palette != nullptr))
   {
-    // Find start x position
+    // Find start y position
     int32_t start = y_start - start_y;
     // Prevent write in memory before buffer
     if(start < 0) start = 0;
-    // Find start x position
+    // Find end y position
     int32_t end = y_end - start_y;
     // Prevent buffer overflow
     if(end >= n) end = n - 1;
-    // Have sense draw only if end pointer in buffer
-    if(end > 0)
+    // Find idx in the image buffer for the first drawn pixel
+    uint32_t idx = (start + start_y - y_start) * width + (column - x_start);
+    // Pixels data copy cycle, one image line per pixel
+    for(int32_t i = start; i <= end; i++, idx += width)
     {
-      // Not implemented yet
+      buf[i] = palette[img[idx]];
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // *****************************************************************************
@@ -365,6 +408,7 @@ void ImageBitmap::SetImage(const color_t* p_img, int32_t w, int32_t h)
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
 void ImageBitmap::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
   // Draw only if needed
@@ -374,8 +418,8 @@ void ImageBitmap::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t star
     int32_t end = x_end - start_x;
     // Prevent buffer overflow
     if(end >= n) end = n - 1;
-    // Have sense draw only if end pointer in buffer
-    if(end > 0)
+    // Have sense draw only if end pointer in buffer (index 0 is in the buffer)
+    if(end >= 0)
     {
       // Find idx in the image buffer
       uint32_t idx = (line - y_start) * width;
@@ -395,30 +439,35 @@ void ImageBitmap::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t star
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
-void ImageBitmap::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void ImageBitmap::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
 {
   // Draw only if needed
-  if((row >= x_start) && (row <= x_end) && (img != nullptr))
+  if((column >= x_start) && (column <= x_end) && (img != nullptr))
   {
-    // Find start x position
+    // Find start y position
     int32_t start = y_start - start_y;
     // Prevent write in memory before buffer
     if(start < 0) start = 0;
-    // Find start x position
+    // Find end y position
     int32_t end = y_end - start_y;
     // Prevent buffer overflow
     if(end >= n) end = n - 1;
-    // Have sense draw only if end pointer in buffer
-    if(end > 0)
+    // Find idx in the image buffer for the first drawn pixel
+    uint32_t idx = (start + start_y - y_start) * width + (column - x_start);
+    // Pixels data copy cycle, one image line per pixel
+    for(int32_t i = start; i <= end; i++, idx += width)
     {
-      // Not implemented yet
+      buf[i] = img[idx];
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // *****************************************************************************
@@ -496,6 +545,7 @@ void ImageBinary::SetImage(const uint8_t* p_img, int32_t w, int32_t h)
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
 void ImageBinary::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
   // Draw only if needed
@@ -521,8 +571,8 @@ void ImageBinary::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t star
     int32_t end = x_end - start_x;
     // Prevent buffer overflow
     if(end >= n) end = n - 1;
-    // Have sense draw only if end pointer in buffer
-    if(end > 0)
+    // Have sense draw only if end pointer in buffer (index 0 is in the buffer)
+    if(end >= 0)
     {
       // Draw image
       for(int32_t i = start; i <= end; i++)
@@ -549,18 +599,49 @@ void ImageBinary::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t star
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
-void ImageBinary::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void ImageBinary::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
 {
   // Draw only if needed
-  if((row >= x_start) && (row <= x_end) && (img != nullptr))
+  if((column >= x_start) && (column <= x_end) && (img != nullptr))
   {
-    // Not implemented yet
+    // Find start y position
+    int32_t start = y_start - start_y;
+    // Prevent write in memory before buffer
+    if(start < 0) start = 0;
+    // Find end y position
+    int32_t end = y_end - start_y;
+    // Prevent buffer overflow
+    if(end >= n) end = n - 1;
+    // Bytes in one image line. Since it binary image, it can have up to
+    // 7 unused "pixels" in the end of line
+    int32_t bytes_per_line = ((width % 8) == 0) ? (width / 8) : (width / 8 + 1);
+    // Image column
+    int32_t col = column - x_start;
+    // Find idx in the image buffer for the first drawn pixel
+    int32_t idx = (start + start_y - y_start) * bytes_per_line + col / 8;
+    // Bit of the column inside byte
+    uint8_t sub_idx = col % 8;
+    // Draw image, one image line per pixel
+    for(int32_t i = start; i <= end; i++, idx += bytes_per_line)
+    {
+      if((img[idx] >> sub_idx) & 0x01u)
+      {
+        if(color != transparent_color) buf[i] = color;
+      }
+      else
+      {
+        if(bg_color != transparent_color) buf[i] = bg_color;
+      }
+    }
   }
 }
+#endif
 
 // *****************************************************************************
 // *****************************************************************************

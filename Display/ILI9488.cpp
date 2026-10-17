@@ -309,7 +309,7 @@ Result ILI9488::PrepareData(uint8_t* data, uint32_t n)
 }
 
 // *****************************************************************************
-// ***   Public: Write data steram to SPI   ************************************
+// ***   Public: Write data stream to SPI   ************************************
 // *****************************************************************************
 Result ILI9488::WriteDataStream(uint8_t* data, uint32_t n)
 {

@@ -220,11 +220,12 @@ void String::Printf(const char* format, ...)
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
 void String::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
   // Pointer to string. Will increment for get characters. Placed there because
   // of SetStringPtr() function existence.
-  register const char* str = string;
+  const char* str = string;
 
   // Draw only if needed
   if((line >= y_start) && (line <= y_end) && (str != nullptr) && (font_ptr != nullptr))
@@ -276,58 +277,67 @@ void String::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
-void String::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void String::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
 {
   // Pointer to string
-  register const char* str = string;
+  const char* str = string;
 
   // Draw only if needed
-  if((row >= x_start) && (row <= x_end) && (str != nullptr) && (font_ptr != nullptr))
+  if((column >= x_start) && (column <= x_end) && (str != nullptr) && (font_ptr != nullptr))
   {
-    // Find line in symbol
-    int16_t start = y_start - start_y;
-    // Find line in symbol
-    int16_t line = (row - x_start);
-
-    if(line >= 0)
+    // Width of one symbol in pixels
+    int32_t char_w = GetFontW() * scale;
+    // Column inside the string
+    int32_t col = column - x_start;
+    // Find symbol, but don't go after the end of string
+    for(int32_t i = col / char_w; (i > 0) && (*str != '\0'); i--) str++;
+    // Draw only if symbol exist
+    if(*str != '\0')
     {
-      // Get symbol
-      uint8_t c = str[line / GetFontW()];
       // Get pointer to character data
-      const uint8_t* char_ptr = font_ptr->GetCharGataPtr(c);
-      // Find line in symbol
-      line %= GetFontW();
-      // Index to symbol in data array
-      uint16_t bytes_per_line = GetFontBytePerChar() / GetFontH();
+      const uint8_t* char_ptr = font_ptr->GetCharGataPtr(*str);
+      // Column inside the symbol
+      uint32_t cx = (col % char_w) / scale;
+      // Bytes per one symbol line
+      uint32_t bytes_per_line = GetFontBytePerChar() / GetFontH();
+      // Current Y position in buffer
+      int32_t y = y_start - start_y;
       // Get symbols lines
-      for(int32_t i = 0; i < (int32_t)GetFontH(); i++)
+      for(uint32_t i = 0u; i < GetFontH(); i++)
       {
-        if((start+i > 0) && (start+i < n))
+        // Find bit of this column in the symbol line
+        bool dot = ((char_ptr[i * bytes_per_line + cx / 8u] >> (cx % 8u)) & 1u) != 0u;
+        for(uint8_t k = 0u; k < scale; k++)
         {
-          // Find byte that contains line data
-          uint8_t b = char_ptr[i * bytes_per_line + line/8u];
-          // Draw a pixel
-          if(b & (1u << (line%8u)))
+          // Put color in buffer only if visible
+          if((y >= 0) && (y < n))
           {
-            buf[start+i] = txt_color;
+            if(dot)
+            {
+              buf[y] = txt_color;
+            }
+            else if(transpatent_bg == false)
+            {
+              buf[y] = bg_color;
+            }
+            else
+            {
+              // Empty statement
+            }
           }
-          else if(transpatent_bg == false)
-          {
-            buf[start+i] = bg_color;
-          }
-          else
-          {
-            // Empty statement
-          }
+          y++;
         }
       }
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Private:  SetString   *************************************************

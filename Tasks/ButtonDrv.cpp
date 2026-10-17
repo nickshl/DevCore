@@ -130,7 +130,7 @@ Result ButtonDrv::Loop()
           {
             ; // Do nothing - MISRA rule
             // In case both pointers are null we don't need to do anything.
-            // Subscriber "mask" those buttons to make it unoperable.
+            // Subscriber "mask" those buttons to make it inoperable.
           }
 
           // Lock mutex again before break the cycle

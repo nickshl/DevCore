@@ -86,7 +86,7 @@ Result StHalIicThreadSafe::IsDeviceReady(uint16_t addr, uint8_t retries)
 {
   Result result;
   // Shift address one bit left - HAL blow away LSB, not MSB.
-  addr <<= 1U;
+  addr <<= 1u;
   // Lock Mutex
   mutex.Lock();
   // Check device status
@@ -111,16 +111,19 @@ Result StHalIicThreadSafe::Transfer(uint16_t addr, uint8_t* tx_buf_ptr, uint32_t
 
   // Special hack for use HAL_I2C_Mem_Read() function for send Repeated Start if
   // tx_size is 1 or 2 bytes.
-  if((tx_buf_ptr != nullptr) && (rx_buf_ptr != nullptr) && ((tx_size == 1U) || (tx_size == 2U)))
+  if((tx_buf_ptr != nullptr) && (rx_buf_ptr != nullptr) && ((tx_size == 1u) || (tx_size == 2u)))
   {
     // Variable for store result from the HAL
     HAL_StatusTypeDef hal_result = HAL_OK;
 
+    // Build memory address
+    uint16_t mem_addr = (uint16_t)tx_buf_ptr[0u] | ((tx_size == 2u) ? ((uint16_t)tx_buf_ptr[1u] << 8u) : 0);
+
     // Shift address one bit left - HAL blow away LSB, not MSB.
-    addr <<= 1U;
+    addr <<= 1u;
 
     // Transmit data
-    hal_result = HAL_I2C_Mem_Read(&hi2c, addr, tx_buf_ptr[0], tx_size, rx_buf_ptr, rx_size, i2c_tx_timeout_ms);
+    hal_result = HAL_I2C_Mem_Read(&hi2c, addr, mem_addr, (tx_size == 1u) ? I2C_MEMADD_SIZE_8BIT : I2C_MEMADD_SIZE_16BIT, rx_buf_ptr, rx_size, i2c_tx_timeout_ms);
 
     // Convert operation result to Result
     result = ConvertResult(hal_result);
@@ -136,9 +139,9 @@ Result StHalIicThreadSafe::Transfer(uint16_t addr, uint8_t* tx_buf_ptr, uint32_t
     if((rx_buf_ptr != nullptr) && result.IsGood())
     {
       // Clear RX buffer
-      for(uint32_t i = 0; i < rx_size; i++)
+      for(uint32_t i = 0u; i < rx_size; i++)
       {
-        rx_buf_ptr[i] = 0;
+        rx_buf_ptr[i] = 0u;
       }
       // Receive data
       result = Read(addr, rx_buf_ptr, rx_size);
@@ -164,7 +167,7 @@ Result StHalIicThreadSafe::Write(uint16_t addr, uint8_t* tx_buf_ptr, uint32_t tx
     HAL_StatusTypeDef hal_result = HAL_OK;
 
     // Shift address one bit left - HAL blow away LSB, not MSB.
-    addr <<= 1U;
+    addr <<= 1u;
 
     // Lock Mutex
     mutex.Lock();
@@ -193,7 +196,7 @@ Result StHalIicThreadSafe::Read(uint16_t addr, uint8_t* rx_buf_ptr, uint32_t rx_
     HAL_StatusTypeDef hal_result = HAL_OK;
 
     // Shift address one bit left - HAL blow away LSB, not MSB.
-    addr <<= 1U;
+    addr <<= 1u;
 
     // Lock Mutex
     mutex.Lock();
@@ -220,7 +223,7 @@ Result StHalIicThreadSafe::WriteAsync(uint16_t addr, uint8_t* tx_buf_ptr, uint32
   if(hi2c.hdmatx != nullptr)
   {
     // Shift address one bit left - HAL blow away LSB, not MSB.
-    addr <<= 1U;
+    addr <<= 1u;
     // Lock Mutex
     mutex.Lock();
     // Check if there no ongoing transfer, if there is, we will stuck there
@@ -247,7 +250,7 @@ Result StHalIicThreadSafe::ReadAsync(uint16_t addr, uint8_t* rx_buf_ptr, uint32_
   if(hi2c.hdmarx != nullptr)
   {
     // Shift address one bit left - HAL blow away LSB, not MSB.
-    addr <<= 1U;
+    addr <<= 1u;
     // Lock Mutex
     mutex.Lock();
     // Check if there no ongoing transfer, if there is, we will stuck there
@@ -298,7 +301,7 @@ Result StHalIicThreadSafe::ConvertResult(HAL_StatusTypeDef hal_result)
       break;
 
     default:
-      result = Result::ERR_SPI_UNKNOWN;
+      result = Result::ERR_I2C_UNKNOWN;
       break;
   }
 

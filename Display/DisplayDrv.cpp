@@ -89,9 +89,8 @@ Result DisplayDrv::Setup()
     display->Init();
     // Set inversion
     InvertDisplay(inversion);
-    // Set mode - mode can be set earlier than Display initialization
-    SetUpdateMode(update_mode);
-    // Update rotation
+    // Update rotation. It also prepares display for the update mode, which can
+    // be set earlier than Display initialization.
     SetRotation(rotation);
 
     // Main list always full screen
@@ -106,7 +105,7 @@ Result DisplayDrv::Setup()
 
 #if defined(DISPLAY_DEBUG_INFO)
     // Set string parameters
-    fps_str.SetParams(str, width/3, height - 12, COLOR_MAGENTA, Font_4x6::GetInstance());
+    fps_str.SetParams(str, DISPLAY_DEBUG_INFO_X, DISPLAY_DEBUG_INFO_Y, DISPLAY_DEBUG_INFO_COLOR, DISPLAY_DEBUG_INFO_FONT::GetInstance());
     // Max Z
     fps_str.Show(0xFFFFFFFFU);
 #endif
@@ -168,11 +167,12 @@ Result DisplayDrv::Loop()
         uint16_t end_x = area.end_x;
         uint16_t end_y = area.end_y;
 #else
-        // No update area - update whole display
+        // No update area - update whole display. In Left to Right mode the
+        // display is rotated: its lines are screen columns.
         uint16_t start_x = 0u;
         uint16_t start_y = 0u;
-        uint16_t end_x = width - 1u;
-        uint16_t end_y = height - 1u;
+        uint16_t end_x = (IsLeftRight() ? height : width) - 1u;
+        uint16_t end_y = (IsLeftRight() ? width : height) - 1u;
 #endif
 
         // Give semaphore after changes
@@ -193,9 +193,17 @@ Result DisplayDrv::Loop()
           for(uint32_t i = 0u; i < DISPLAY_MAX_BUF_LEN; i++) scr_buf[scr_line_idx][i] = bkg_color;
           // Take semaphore before draw line
           line_mutex.Lock();
-          // Draw list to buf                  TODO: UPDATE_LEFT_RIGHT is not works correctly if area_x isn't centered on a display
-          if(update_mode == UPDATE_LEFT_RIGHT) list.DrawInBufH(scr_buf[scr_line_idx], pixels_cnt, end_y - i, start_x);
-          else                                 list.DrawInBufW(scr_buf[scr_line_idx], pixels_cnt, i, start_x);
+          // Draw list to buf. In Left to Right mode line i of the rotated
+          // display is screen column (width - 1 - i), and pixels of the
+          // line go from top to bottom of the screen (see InvalidateArea()).
+#if defined(USE_UPDATE_TOP_BOTTOM) && defined(USE_UPDATE_LEFT_RIGHT)
+          if(IsLeftRight()) list.DrawInBufH(scr_buf[scr_line_idx], pixels_cnt, (width - 1) - i, start_x);
+          else              list.DrawInBufW(scr_buf[scr_line_idx], pixels_cnt, i, start_x);
+#elif defined(USE_UPDATE_LEFT_RIGHT)
+          list.DrawInBufH(scr_buf[scr_line_idx], pixels_cnt, (width - 1) - i, start_x);
+#else
+          list.DrawInBufW(scr_buf[scr_line_idx], pixels_cnt, i, start_x);
+#endif
           // Give semaphore after changes
           line_mutex.Release();
 #if defined(DISPLAY_DEBUG_AREA) // Show display area as needed. Allow to debug unnecessary display updates.
@@ -309,8 +317,8 @@ Result DisplayDrv::Loop()
 
 #if defined(DISPLAY_DEBUG_INFO)
   // Debug code. Can be enabled at compilation time.
-  if(is_touch) fps_str.SetString(str, "X: %4ld, Y: %4ld", tx, ty);
-  else fps_str.SetString(str, "FPS: %2lu.%1lu, time: %lu", fps_x10/10, fps_x10%10, RtosTick::GetTimeMs()/1000UL);
+  if(is_touch) fps_str.SetString(str, sizeof(str), "X: %4ld, Y: %4ld", tx, ty);
+  else fps_str.SetString(str, sizeof(str), "FPS: %2lu.%1lu, time: %lu", fps_x10/10, fps_x10%10, RtosTick::GetTimeMs()/1000UL);
 #endif
 
   // Always run
@@ -364,11 +372,18 @@ Result DisplayDrv::InvalidateArea(int16_t start_x, int16_t start_y, int16_t end_
   // Set area only if it is valid
   if((start_x <= end_x) && (start_y <= end_y))
   {
-    if(update_mode == UPDATE_LEFT_RIGHT)
+    if(IsLeftRight())
     {
-      // Swap area X and Y it refreshing mode left to right
-      SwapData(start_x, start_y);
-      SwapData(end_x, end_y);
+      // In mode left to right the display is rotated: its X is screen Y and
+      // its Y is screen X counted from the right side of the screen. Screen
+      // column x is display line (width - 1 - x), so area columns
+      // start_x..end_x are display lines (width - 1 - end_x)..(width - 1 - start_x).
+      int16_t line_first = (width - 1) - end_x;
+      int16_t line_last  = (width - 1) - start_x;
+      start_x = start_y;
+      end_x = end_y;
+      start_y = line_first;
+      end_y = line_last;
     }
 
 #if defined(MULTIPLE_UPDATE_AREAS)
@@ -414,6 +429,26 @@ Result DisplayDrv::InvalidateArea(int16_t start_x, int16_t start_y, int16_t end_
 }
 
 // *****************************************************************************
+// ***   Private: Clear Update Areas   *****************************************
+// *****************************************************************************
+void DisplayDrv::ClearUpdateAreas(void)
+{
+#if defined(UPDATE_AREA_ENABLED)
+  // Lock display line
+  line_mutex.Lock();
+#if defined(MULTIPLE_UPDATE_AREAS)
+  // Remove all queued areas
+  areas.Clear();
+#else
+  // Next InvalidateArea() sets the area instead of adding to it
+  is_dirty = false;
+#endif
+  // Unlock display line
+  line_mutex.Release();
+#endif
+}
+
+// *****************************************************************************
 // ***   Public: Invert Display   **********************************************
 // *****************************************************************************
 void DisplayDrv::InvertDisplay(bool invert)
@@ -441,22 +476,26 @@ void DisplayDrv::SetRotation(IDisplay::Rotation rot)
   while(display->IsTransferComplete() == false);
   // Set rotation
   display->SetRotation(rot);
-  // Set width and height variables for selected screen update mode
+  // Set width and height variables: they are always the screen size, in
+  // both update modes
   width = display->GetWidth();
   height = display->GetHeight();
   // Save rotation
   rotation = rot;
+  // In Left to Right update mode the display is rotated one step back: its
+  // lines are screen columns
+#if defined(USE_UPDATE_LEFT_RIGHT)
+  if(IsLeftRight()) display->SetRotation(LeftRightRotation());
+#endif
   // Update main list to match full screen
   list.SetParams(0, 0, width, height);
+  // Areas queued so far are in the coordinates of the old rotation: drop them
+  // and update full screen. Done before display unlocked, so Loop() can't draw
+  // an old area in between.
+  ClearUpdateAreas();
+  InvalidateArea(0, 0, width, height);
   // Unlock display
   UnlockDisplay();
-  // Set update area to full screen
-  InvalidateArea(0, 0, width, height);
-  // If update mode is different than default - we have to prepare display for it
-  if(update_mode != UPDATE_TOP_BOTTOM)
-  {
-      SetUpdateMode(update_mode);
-  }
   // If pointer to touchscreen present
   if(touch != nullptr)
   {
@@ -468,33 +507,30 @@ void DisplayDrv::SetRotation(IDisplay::Rotation rot)
 // *****************************************************************************
 // ***   Public: Set Update Mode   *********************************************
 // *****************************************************************************
-/// TODO: this function probably isn't work as intended. Main reason for existance
-/// of Left to Right update mode to draw functions(like oscilloscope buffer on grid)
-/// to to it in Top to Bottom mode for each displayed line we have to run trough all
-/// data array to figure out if we have to draw something. In Left to Right we can
-/// grab data from array by current line index which improve speed significantly.
+// Left to Right update mode exists for drawing like an oscilloscope trace on a
+// grid: in Top to Bottom mode every screen line has to run through all data
+// array to find what to draw; in Left to Right mode a screen column takes the
+// data by its index. Exists only when both modes are compiled in (DevCfgUsr.h).
+#if defined(USE_UPDATE_TOP_BOTTOM) && defined(USE_UPDATE_LEFT_RIGHT)
 void DisplayDrv::SetUpdateMode(UpdateMode mode)
 {
   // Lock display
   LockDisplay();
   // Wait while transfer complete before change settings
   while(display->IsTransferComplete() == false);
-  // Change Update mode
-  if(mode == UPDATE_LEFT_RIGHT)
-  {
-    display->SetRotation(((rotation - 1u) < IDisplay::ROTATION_CNT) ? (IDisplay::Rotation)(rotation - 1u) : IDisplay::ROTATION_RIGHT);
-  }
-  else
-  {
-    display->SetRotation(rotation);
-  }
   // Save Update mode
   update_mode = mode;
-  // Unlock display
-  UnlockDisplay();  
-  // Set update adea to full screen
+  // Rotate display for the mode
+  display->SetRotation(IsLeftRight() ? LeftRightRotation() : rotation);
+  // Areas queued so far are in the coordinates of the old mode: drop them and
+  // update full screen. Done before display unlocked, so Loop() can't draw an
+  // old area in between.
+  ClearUpdateAreas();
   InvalidateArea(0, 0, width, height);
+  // Unlock display
+  UnlockDisplay();
 }
+#endif
 
 // *****************************************************************************
 // ***   Public: Set touchscreen driver(or clear if nullptr passed)   **********

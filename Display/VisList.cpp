@@ -70,10 +70,10 @@ Result VisList::SetDisplayDriver(DisplayDrv& drv)
     // Update display driver
     display_drv = &drv;
 
-    // We need to go trough all object in the list, and if object is another
+    // We need to go through all object in the list, and if object is another
     // list we have to update display driver pointer to this list. However, we
     // couldn't figure out if object is a list, since dynamic_cast doesn't work
-    // without rtti. So, instead we go trough all the list and call SetList() for
+    // without rtti. So, instead we go through all the list and call SetList() for
     // every object. If object is list, it will update it display driver pointer
     // to match parent list.
     // Set pointer to first element
@@ -256,43 +256,84 @@ Result VisList::DelVisObjectFromList(VisObject* obj)
 // *****************************************************************************
 // ***   Public: Put line in buffer   ******************************************
 // *****************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
 void VisList::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
   // Draw object only if it fit list
   if((line >= y_start) && (line <= y_end))
   {
-    // Set pointer to first element
-    VisObject* p_obj = object_first;
-    // Count
-    int32_t cnt = ((start_x + n - 1) > x_end) ? (x_end - start_x + 1) : n;
-    // Do for all objects
-    while(p_obj != nullptr)
+    // Position of the first and the last list columns in buffer
+    int32_t first = x_start - start_x;
+    int32_t last = x_end - start_x;
+    // List starts before buffer - draw from the beginning of buffer
+    if(first < 0) first = 0;
+    // List ends after buffer - draw to the end of buffer
+    if(last >= n) last = n - 1;
+    // Draw only if at least one list column is in buffer
+    if(last >= first)
     {
-      p_obj->DrawInBufW(buf, cnt, line - y_start, start_x - x_start);
-      // Set pointer to next object in list
-      p_obj = p_obj->p_next;
+      // Objects receive only part of buffer that belongs to the list. They
+      // already don't write outside of buffer they receive, so it clip them
+      // by left and right borders of the list.
+      color_t* list_buf = buf + first;
+      // Number of list columns in buffer
+      int32_t cnt = last - first + 1;
+      // Position of the first buffer element in list coordinates
+      int32_t list_start_x = start_x + first - x_start;
+      // Set pointer to first element
+      VisObject* p_obj = object_first;
+      // Do for all objects
+      while(p_obj != nullptr)
+      {
+        p_obj->DrawInBufW(list_buf, cnt, line - y_start, list_start_x);
+        // Set pointer to next object in list
+        p_obj = p_obj->p_next;
+      }
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Public: Put line in buffer   ******************************************
 // *****************************************************************************
-void VisList::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void VisList::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
 {
-  if((row >= x_start) && (row <= x_end))
+  // Draw object only if it fit list
+  if((column >= x_start) && (column <= x_end))
   {
-    // Set pointer to first element
-    VisObject* p_obj = object_first;
-    // Do for all objects
-    while(p_obj != nullptr)
+    // Position of the first and the last list lines in buffer
+    int32_t first = y_start - start_y;
+    int32_t last = y_end - start_y;
+    // List starts before buffer - draw from the beginning of buffer
+    if(first < 0) first = 0;
+    // List ends after buffer - draw to the end of buffer
+    if(last >= n) last = n - 1;
+    // Draw only if at least one list line is in buffer
+    if(last >= first)
     {
-      p_obj->DrawInBufH(buf, n, row - x_start, start_y - y_start);
-      // Set pointer to next object in list
-      p_obj = p_obj->p_next;
+      // Objects receive only part of buffer that belongs to the list. They
+      // already don't write outside of buffer they receive, so it clip them
+      // by top and bottom borders of the list.
+      color_t* list_buf = buf + first;
+      // Number of list lines in buffer
+      int32_t cnt = last - first + 1;
+      // Position of the first buffer element in list coordinates
+      int32_t list_start_y = start_y + first - y_start;
+      // Set pointer to first element
+      VisObject* p_obj = object_first;
+      // Do for all objects
+      while(p_obj != nullptr)
+      {
+        p_obj->DrawInBufH(list_buf, cnt, column - x_start, list_start_y);
+        // Set pointer to next object in list
+        p_obj = p_obj->p_next;
+      }
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Public: Action   ******************************************************

@@ -76,6 +76,21 @@
   #include "FreeRtosWrapper/RtosSemaphore.h"
   #include "FreeRtosWrapper/RtosTick.h"
   #include "FreeRtosWrapper/RtosTimer.h"
+// ***   C++ standard library threads (Linux, Windows, macOS)   ****************
+#elif defined(STD_RTOS_WRAPPER)
+  // Defines: priorities and stack sizes are not used by this wrapper
+  #define RTOS_MINIMAL_STACK_SIZE  (256u)
+  #define RTOS_MAX_PRIORITIES      (8u)
+  #define RTOS_IDLE_TASK_PRIORITY  (0u)
+  #define RTOS_TIMER_TASK_PRIORITY (RTOS_MAX_PRIORITIES - 1u)
+  // Includes
+  #include "StdRtosWrapper/Rtos.h"
+  #include "StdRtosWrapper/RtosMutex.h"
+  #include "StdRtosWrapper/RtosQueue.h"
+  #include "StdRtosWrapper/RtosRecursiveMutex.h"
+  #include "StdRtosWrapper/RtosSemaphore.h"
+  #include "StdRtosWrapper/RtosTick.h"
+  #include "StdRtosWrapper/RtosTimer.h"
 #else
   #error "No RTOS wrapper specified"
 #endif

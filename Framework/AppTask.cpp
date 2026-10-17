@@ -196,7 +196,7 @@ Result AppTask::IntLoop()
       switch(ctrl_msg.type)
       {
         case CTRL_TIMER_MSG:
-          result = TimerExpired((uint32_t)ctrl_msg.ptr); // Call timer and pass time passed since last call
+          result = TimerExpired((uint32_t)(uintptr_t)ctrl_msg.ptr); // Call timer and pass time passed since last call
           break;
 
         case CTRL_CALLBACK_MSG:
@@ -273,7 +273,7 @@ void AppTask::TaskFunctionCallback(void* ptr)
       // Decrement counter after call Setup()
       ChangeCnt(false);
       // Pause while other tasks run Setup() before executing any Loop()
-      while(startup_cnt) RtosTick::DelayTicks(1u);
+      while(GetStartupCnt() != 0u) RtosTick::DelayTicks(1u);
 
       // If no timer or queue - just call Loop() function
       if((app_task.timer.GetTimerPeriod() == 0u) && (app_task.task_queue.GetQueueLen() == 0u))
@@ -329,7 +329,7 @@ void AppTask::TimerCallback(void* ptr)
     // Create control timer message
     CtrlQueueMsg timer_msg;
     timer_msg.type = CTRL_TIMER_MSG;
-    timer_msg.ptr = (void*)task.timer_skip_cnt; // Save timer skip counter as pointer
+    timer_msg.ptr = (void*)(uintptr_t)task.timer_skip_cnt; // Save timer skip counter as pointer
 
     // Send message to the control queue
     result = task.SendControlMessage(timer_msg, task.timer_priority);
@@ -391,4 +391,19 @@ void AppTask::ChangeCnt(bool is_up)
   }
   // Give semaphore after changes
   startup_mutex.Release();
+}
+
+// *****************************************************************************
+// ***   Get counter   *********************************************************
+// *****************************************************************************
+uint32_t AppTask::GetStartupCnt(void)
+{
+  // Take semaphore before read counter: other tasks change it under the mutex
+  startup_mutex.Lock();
+  // Read counter
+  uint32_t cnt = startup_cnt;
+  // Give semaphore after read
+  startup_mutex.Release();
+  // Return result
+  return cnt;
 }

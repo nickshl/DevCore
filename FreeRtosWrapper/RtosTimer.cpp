@@ -18,6 +18,11 @@
 // *****************************************************************************
 // ***   Includes   ************************************************************
 // *****************************************************************************
+#include "DevCfg.h"
+
+// This wrapper is compiled only when DevCfgUsr.h selects it
+#if defined(FREERTOS_WRAPPER)
+
 #include "RtosTimer.h"
 #include "Rtos.h"
 
@@ -289,4 +294,4 @@ void RtosTimer::CallbackFunction(TimerHandle_t timer_handle)
   }
 }
 
-
+#endif

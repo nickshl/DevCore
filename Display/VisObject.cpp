@@ -128,8 +128,9 @@ bool VisObject::IsShow(void)
 // *****************************************************************************
 bool VisObject::IsInList(void)
 {
-  // If any pointer is not null - object in list
-  return ((p_next != nullptr) || (p_prev != nullptr));
+  // If any pointer is not null - object in list. The only object in a list
+  // has both pointers null, but it is the first object of its list.
+  return ((p_next != nullptr) || (p_prev != nullptr) || ((list != nullptr) && (list->object_first == this)));
 }
 
 // *****************************************************************************

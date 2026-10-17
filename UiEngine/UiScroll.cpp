@@ -21,6 +21,29 @@
 #include "UiScroll.h"
 
 // *****************************************************************************
+// ***   Fill part of the buffer   *********************************************
+// *****************************************************************************
+// Fills cells from..to (both included) of a buffer of n cells. Parts outside
+// the buffer are skipped.
+static inline void FillBuf(color_t* buf, int32_t n, int32_t from, int32_t to, color_t c)
+{
+  // Prevent write in memory before buffer
+  if(from < 0) from = 0;
+  // Prevent buffer overflow
+  if(to >= n) to = n - 1;
+  // Fill the cells
+  for(int32_t i = from; i <= to; i++) buf[i] = c;
+}
+
+// *****************************************************************************
+// ***   Fill cells from..to limited by lo..hi   *******************************
+// *****************************************************************************
+static inline void FillBufIn(color_t* buf, int32_t n, int32_t from, int32_t to, int32_t lo, int32_t hi, color_t c)
+{
+  FillBuf(buf, n, (from < lo) ? lo : from, (to > hi) ? hi : to, c);
+}
+
+// *****************************************************************************
 // ***   Constructor   *********************************************************
 // *****************************************************************************
 UiScroll::UiScroll(int32_t x, int32_t y, int32_t w, int32_t h, int32_t n, int32_t bar,
@@ -65,8 +88,25 @@ void UiScroll::SetParams(int32_t x, int32_t y, int32_t w, int32_t h, int32_t n, 
     bar_shift = height + 1;
   }
   if(bar_cnt > total_cnt) bar_cnt = total_cnt; // Bar can't be greater total len
-  bar_len   = (total_len * bar_cnt) / total_cnt;   // Bar length
-  if(bar_len == 0) bar_len = 1; // Bar height can't be less than 1
+  // Bar length and length available for bar moving
+  UpdateBar();
+}
+
+// *****************************************************************************
+// ***   Private: UpdateBar   **************************************************
+// *****************************************************************************
+void UiScroll::UpdateBar(void)
+{
+  if(total_cnt > 0)
+  {
+    bar_len = (total_len * bar_cnt) / total_cnt; // Bar length
+    if(bar_len == 0) bar_len = 1; // Bar height can't be less than 1
+  }
+  else
+  {
+    // Nothing to scroll: the bar takes all the length
+    bar_len = total_len;
+  }
   empty_len = total_len - bar_len; // Empty length available for bar moving
 }
 
@@ -75,15 +115,26 @@ void UiScroll::SetParams(int32_t x, int32_t y, int32_t w, int32_t h, int32_t n, 
 // *****************************************************************************
 void UiScroll::SetTotal(int32_t val)
 {
+  // Total can't be negative
+  if(val < 0) val = 0;
   // Update only if there change
   if(val != total_cnt)
   {
-    // If new total value less than existing scroll position - update it first
-    if(cnt > val) SetScrollPos(val);
-    // Update bar first since we don't use semaphores
-    if(bar_cnt > total_cnt) SetBar(val);
+    // Lock object for changes
+    LockVisObject();
     // Update total
     total_cnt = val;
+    // Bar can't be greater than total
+    if(bar_cnt > total_cnt) bar_cnt = total_cnt;
+    // Position can't be past the last line
+    if(cnt > total_cnt - 1) cnt = total_cnt - 1;
+    if(cnt < 0) cnt = 0;
+    // Bar length depends on the total
+    UpdateBar();
+    // Invalidate area
+    InvalidateObjArea();
+    // Unlock object after changes
+    UnlockVisObject();
   }
 }
 
@@ -92,13 +143,35 @@ void UiScroll::SetTotal(int32_t val)
 // *****************************************************************************
 void UiScroll::SetBar(int32_t val)
 {
-  if((val != bar_cnt) && (val <= total_cnt))
+  // Bar can't be negative or greater than total
+  if(val < 0) val = 0;
+  if(val > total_cnt) val = total_cnt;
+  // Update only if there change
+  if(val != bar_cnt)
   {
+    // Lock object for changes
+    LockVisObject();
     bar_cnt = val;
-    if(bar_cnt > total_cnt) bar_cnt = total_cnt; // Bar can't be greater total len
-    bar_len   = (total_len * bar_cnt) / total_cnt;   // Bar length
-    if(bar_len == 0) bar_len = 1; // Bar height can't be less than 1
-    empty_len = total_len - bar_len; // Empty length available for bar moving
+    // Bar length and length available for bar moving
+    UpdateBar();
+    // Invalidate area
+    InvalidateObjArea();
+    // Unlock object after changes
+    UnlockVisObject();
+  }
+}
+
+// *****************************************************************************
+// ***   Set colors of the frame and the bar   *********************************
+// *****************************************************************************
+void UiScroll::SetColors(color_t frame, color_t bar)
+{
+  // Update only if there change
+  if((frame != frame_color) || (bar != bar_color))
+  {
+    frame_color = frame;
+    bar_color = bar;
+    InvalidateObjArea();
   }
 }
 
@@ -117,85 +190,125 @@ void UiScroll::SetScrollPos(int32_t pos)
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
 void UiScroll::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
-  // FIX ME: TEMPORARY COLOR !!!
-  color_t color = COLOR_YELLOW;
+  // Frame color
+  color_t color = frame_color;
   // Draw only if needed
   if((line >= y_start) && (line <= y_end))
   {
-    // Find start x position
+    // Object start and end in the buffer, not clipped. Everything below is
+    // drawn inside them only; FillBuf() clips to the buffer.
     int32_t start = x_start - start_x;
-    // Prevent write in memory before buffer
-    if(start < 0) start = 0;
-    // Find start x position
     int32_t end = x_end - start_x;
-    // Prevent buffer overflow
-    if(end > n) end = n;
-
-    // Have sense draw only if end pointer in buffer
-    if(x_end > start_x)
+    // Have sense draw only if part of the scroll is in the buffer (index 0 is in the buffer)
+    if((end >= 0) && (start < n))
     {
-      // Draw border of scroll
-      if((line == y_start) || (line == y_end))
+      // Draw border of scroll: first and last lines, and the button lines of a
+      // vertical scroll with buttons, are solid
+      if(   (line == y_start) || (line == y_end)
+         || (has_buttons && vertical && ((line == y_start + width) || (line == y_end - width + 1))) )
       {
-        for(int32_t i = start; i <= end; i++) buf[i] = color;
-      }
-      else if(    (has_buttons == true) && (vertical == true)
-              && ((line == y_start + width) || (line == y_end - width + 1)) )
-      {
-        for(int32_t i = start; i <= end; i++) buf[i] = color;
+        FillBuf(buf, n, start, end, color);
       }
       else
       {
-        if((x_start - start_x >= 0) && (start < n)) buf[start] = color;
-        if((x_end - start_x   <  n) && (end   > 0)) buf[end]   = color;
-
+        FillBuf(buf, n, start, start, color);
+        FillBuf(buf, n, end, end, color);
+        // Button columns of a horizontal scroll with buttons
         if(has_buttons && !vertical)
         {
-          if(x_start + height >= 0) buf[x_start + height] = color;
-          if(x_end   - height <  n) buf[x_end   - height] = color;
+          FillBufIn(buf, n, start + height, start + height, start, end, color);
+          FillBufIn(buf, n, end - height, end - height, start, end, color);
         }
       }
-      // Find start of bar position
+      // Find start of bar position: initial shift plus position of the bar
       int32_t bar_start = bar_shift;
-      // Add bar additional shift
-      bar_start += (empty_len * cnt) / (total_cnt - 1);
+      // Add bar additional shift (no shift if there is nothing to scroll)
+      if(total_cnt > 1) bar_start += (empty_len * cnt) / (total_cnt - 1);
       if(vertical)
       {
-        bar_start += y_start;
-        // Draw bar line
-        if((line >= bar_start) && (line < bar_start + bar_len))
+        // Draw bar line between the left and the right border
+        if((line >= y_start + bar_start) && (line < y_start + bar_start + bar_len))
         {
-          for(int32_t i = start+1; i <= end-1; i++) buf[i] = COLOR_MAGENTA;
+          FillBuf(buf, n, start + 1, end - 1, bar_color);
         }
       }
       else
       {
+        // Draw bar between the top and the bottom border, inside the scroll
         if((line != y_start) && (line != y_end))
         {
-          bar_start += x_start - start_x;
-          // Prevent write in memory before buffer
-          if(bar_start < 0) bar_start = 0;
-          // Find start x position
-          int32_t bar_end = bar_start + bar_len;
-          // Prevent buffer overflow
-          if(bar_end > n) bar_end = n;
-          // Draw line
-          for(int32_t i = bar_start; i < bar_end; i++) buf[i] = COLOR_MAGENTA;
+          FillBufIn(buf, n, start + bar_start, start + bar_start + bar_len - 1, start, end, bar_color);
         }
       }
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
-void UiScroll::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void UiScroll::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
 {
-  // FIX ME: implement for Vertical Update Mode too 
+  // Frame color
+  color_t color = frame_color;
+  // Draw only if needed
+  if((column >= x_start) && (column <= x_end))
+  {
+    // Object start and end in the buffer, not clipped. Everything below is
+    // drawn inside them only; FillBuf() clips to the buffer.
+    int32_t start = y_start - start_y;
+    int32_t end = y_end - start_y;
+    // Have sense draw only if part of the scroll is in the buffer (index 0 is in the buffer)
+    if((end >= 0) && (start < n))
+    {
+      // Draw border of scroll: first and last columns, and the button columns
+      // of a horizontal scroll with buttons, are solid. The same picture as
+      // DrawInBufW() draws.
+      if(   (column == x_start) || (column == x_end)
+         || (has_buttons && !vertical && ((column == x_start + height) || (column == x_end - height))) )
+      {
+        FillBuf(buf, n, start, end, color);
+      }
+      else
+      {
+        FillBuf(buf, n, start, start, color);
+        FillBuf(buf, n, end, end, color);
+        // Button lines of a vertical scroll with buttons
+        if(has_buttons && vertical)
+        {
+          FillBufIn(buf, n, start + width, start + width, start, end, color);
+          FillBufIn(buf, n, end - width + 1, end - width + 1, start, end, color);
+        }
+      }
+      // Find start of bar position: initial shift plus position of the bar
+      int32_t bar_start = bar_shift;
+      // Add bar additional shift (no shift if there is nothing to scroll)
+      if(total_cnt > 1) bar_start += (empty_len * cnt) / (total_cnt - 1);
+      if(vertical)
+      {
+        // Draw bar between the left and the right border
+        if((column != x_start) && (column != x_end))
+        {
+          FillBufIn(buf, n, start + bar_start, start + bar_start + bar_len - 1, start, end, bar_color);
+        }
+      }
+      else
+      {
+        // Draw bar column between the top and the bottom border
+        if((column >= x_start + bar_start) && (column < x_start + bar_start + bar_len))
+        {
+          FillBuf(buf, n, start + 1, end - 1, bar_color);
+        }
+      }
+    }
+  }
 }
+#endif
 
 // *****************************************************************************
 // ***   Action   **************************************************************
@@ -227,6 +340,8 @@ void UiScroll::Action(VisObject::ActionType action, int32_t tx, int32_t ty, int3
           cnt++;
           // If counter less than total count minus bar count - correct it
           if(cnt >= total_cnt) cnt = total_cnt-1;
+          // Nothing to scroll: position stays 0
+          if(cnt < 0) cnt = 0;
         }
       }
       // Touch directly to bar

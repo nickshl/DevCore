@@ -86,11 +86,15 @@ class DisplayDrv : public AppTask
     // *************************************************************************
     // ***   Update Mode   *****************************************************
     // *************************************************************************
+    // * Exists only when both update modes are compiled in (DevCfgUsr.h).
+    // * With one mode there is nothing to choose.
+#if defined(USE_UPDATE_TOP_BOTTOM) && defined(USE_UPDATE_LEFT_RIGHT)
     enum UpdateMode
     {
       UPDATE_TOP_BOTTOM,
       UPDATE_LEFT_RIGHT
     };
+#endif
 
     // *************************************************************************
     // ***   Public: Get Instance   ********************************************
@@ -185,7 +189,9 @@ class DisplayDrv : public AppTask
     // *************************************************************************
     // ***   Public: Set Update Mode   *****************************************
     // *************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM) && defined(USE_UPDATE_LEFT_RIGHT)
     void SetUpdateMode(UpdateMode mode);
+#endif
 
     // *************************************************************************
     // ***   Public: Set Background Color   ************************************
@@ -244,8 +250,10 @@ class DisplayDrv : public AppTask
     bool inversion = false;
     // Rotation
     IDisplay::Rotation rotation = IDisplay::ROTATION_TOP;
-    // Update mode: true - vertical, false = horizontal
+    // Update mode
+#if defined(USE_UPDATE_TOP_BOTTOM) && defined(USE_UPDATE_LEFT_RIGHT)
     UpdateMode update_mode = UPDATE_TOP_BOTTOM;
+#endif
     // Variables for update screen mode
     int32_t width = 0;
     int32_t height = 0;
@@ -295,6 +303,40 @@ class DisplayDrv : public AppTask
     RtosMutex touchscreen_mutex;
 
     // *************************************************************************
+    // ***   Private: Clear Update Areas   *************************************
+    // *************************************************************************
+    // * Drops update areas queued so far: after a rotation or update mode
+    // * change they are in the old coordinates
+    void ClearUpdateAreas(void);
+
+    // *************************************************************************
+    // ***   Private: Is Left to Right update mode in use   ********************
+    // *************************************************************************
+    // * A constant when only one update mode is compiled in
+    inline bool IsLeftRight(void) const
+    {
+#if defined(USE_UPDATE_TOP_BOTTOM) && defined(USE_UPDATE_LEFT_RIGHT)
+      return (update_mode == UPDATE_LEFT_RIGHT);
+#elif defined(USE_UPDATE_LEFT_RIGHT)
+      return true;
+#else
+      return false;
+#endif
+    }
+
+    // *************************************************************************
+    // ***   Private: Display rotation for Left to Right update mode   *********
+    // *************************************************************************
+    // * One step back from the screen rotation: lines of the display are
+    // * screen columns
+#if defined(USE_UPDATE_LEFT_RIGHT)
+    inline IDisplay::Rotation LeftRightRotation(void) const
+    {
+      return ((rotation - 1u) < IDisplay::ROTATION_CNT) ? (IDisplay::Rotation)(rotation - 1u) : IDisplay::ROTATION_RIGHT;
+    }
+#endif
+
+    // *************************************************************************
     // ***   Private: SwapData   ***********************************************
     // *************************************************************************
     static inline void SwapData(int16_t& a, int16_t& b)
@@ -315,6 +357,14 @@ class DisplayDrv : public AppTask
       // is used. In order to get full advantage of it DisplayDrv::GetInstance()
       // should be called before creation any objects that contains VisObjects.
       VisObject::default_list = &list;
+      // Debug objects are members: they are constructed before this
+      // constructor sets the default list, so they get their list here
+#if defined(DISPLAY_DEBUG_INFO)
+      fps_str.SetList(list);
+#endif
+#if defined(DISPLAY_DEBUG_TOUCH)
+      touch_cir.SetList(list);
+#endif
     };
 };
 

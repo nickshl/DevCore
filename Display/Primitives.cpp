@@ -23,6 +23,21 @@
 #include <cstdlib> // for abs()
 
 // *****************************************************************************
+// ***   Fill part of the buffer   *********************************************
+// *****************************************************************************
+// Fills cells from..to (both included) of a buffer of n cells. Parts outside
+// the buffer are skipped.
+static inline void FillBuf(color_t* buf, int32_t n, int32_t from, int32_t to, color_t c)
+{
+  // Prevent write in memory before buffer
+  if(from < 0) from = 0;
+  // Prevent buffer overflow
+  if(to >= n) to = n - 1;
+  // Fill the cells
+  for(int32_t i = from; i <= to; i++) buf[i] = c;
+}
+
+// *****************************************************************************
 // *****************************************************************************
 // ***   Box   *****************************************************************
 // *****************************************************************************
@@ -147,6 +162,7 @@ void Box::SetBackgroundColor(color_t bgc)
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
 void Box::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
   // Draw only if needed
@@ -154,74 +170,70 @@ void Box::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
   {
     // Find start x position
     int32_t start = x_start - start_x;
-    // Find start x position
+    // Find end x position
     int32_t end = x_end - start_x;
-    // Have sense draw only if end pointer in buffer
-    if(end > 0)
+    // Have sense draw only if end pointer in buffer (index 0 is in the buffer)
+    if(end >= 0)
     {
-      // If fill or first/last line - must be solid
+      // If fill - fill the line with background color
       if(fill)
       {
-        // Prevent buffer overflow
-        if(end >= n) end = n - 1;
-        // Fill the line, start value can't be negative to prevent write in memory before buffer
-        for(int32_t i = (start < 0) ? 0 : start; i <= end; i++) buf[i] = bg_color;
+        FillBuf(buf, n, start, end, bg_color);
       }
-      // Fill top and bottom border lines (if border exist)
+      // Top and bottom border lines (if border exist) are solid
       if((line < y_start + border_width) || (line > y_end - border_width))
       {
-        // Prevent buffer overflow
-        if(end >= n) end = n - 1;
-        // Fill the line, start value can't be negative to prevent write in memory before buffer
-        for(int32_t i = (start < 0) ? 0 : start; i <= end; i++) buf[i] = color;
+        FillBuf(buf, n, start, end, color);
       }
-      else
+      else if(border_width > 0)
       {
-        // Fill left and right borders
-        for(int32_t i = 0; i < border_width; i++)
-        {
-          int32_t front_idx = start + i;
-          int32_t back_idx = (x_end - start_x) - i;
-          if((front_idx >= 0) && (front_idx < n)) buf[front_idx] = color;
-          if((back_idx  >= 0) && (back_idx  < n)) buf[back_idx]  = color;
-        }
+        // Left and right borders. Each one is limited by the box: a border
+        // wider than half of the box makes the line solid, never wider.
+        FillBuf(buf, n, start, ((start + border_width - 1) < end) ? (start + border_width - 1) : end, color);
+        FillBuf(buf, n, ((end - border_width + 1) > start) ? (end - border_width + 1) : start, end, color);
       }
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
-void Box::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void Box::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
 {
   // Draw only if needed
-  if((row >= x_start) && (row <= x_end))
+  if((column >= x_start) && (column <= x_end))
   {
-    // Find start x position
+    // Find start y position
     int32_t start = y_start - start_y;
-    // Prevent write in memory before buffer
-    if(start < 0) start = 0;
-    // Find start x position
+    // Find end y position
     int32_t end = y_end - start_y;
-    // Prevent buffer overflow
-    if(end >= n) end = n - 1;
-    // Have sense draw only if end pointer in buffer
-    if(end > 0)
+    // Have sense draw only if end pointer in buffer (index 0 is in the buffer)
+    if(end >= 0)
     {
-      // If fill or first/last row - must be solid
-      if(fill || row == x_start || row == x_end)
+      // If fill - fill the column with background color
+      if(fill)
       {
-        for(int32_t i = start; i <= end; i++) buf[i] = color;
+        FillBuf(buf, n, start, end, bg_color);
       }
-      else
+      // Left and right border columns (if border exist) are solid
+      if((column < x_start + border_width) || (column > x_end - border_width))
       {
-        if(y_start - start_y >= 0) buf[start] = color;
-        if(y_end   - start_y <  n) buf[end]   = color;
+        FillBuf(buf, n, start, end, color);
+      }
+      else if(border_width > 0)
+      {
+        // Top and bottom borders. Each one is limited by the box: a border
+        // higher than half of the box makes the column solid, never higher.
+        FillBuf(buf, n, start, ((start + border_width - 1) < end) ? (start + border_width - 1) : end, color);
+        FillBuf(buf, n, ((end - border_width + 1) > start) ? (end - border_width + 1) : start, end, color);
       }
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // *****************************************************************************
@@ -230,6 +242,36 @@ void Box::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
 // *****************************************************************************
 
 #if defined(COLOR_24BIT) || defined(COLOR_16BIT) // Shadow box available only for 24 bit or 16 bit color
+
+// *****************************************************************************
+// ***   Halve brightness of cells from..to   **********************************
+// *****************************************************************************
+static inline void ShadowBuf(color_t* buf, int32_t n, int32_t from, int32_t to)
+{
+  // Prevent write in memory before buffer
+  if(from < 0) from = 0;
+  // Prevent buffer overflow
+  if(to >= n) to = n - 1;
+  // Process the cells
+  for(int32_t i = from; i <= to; i++)
+  {
+#if defined(COLOR_24BIT)
+    // Convert pointer to uint8_t to process color components individually
+    uint8_t* color = reinterpret_cast<uint8_t*>(&buf[i]);
+    // Process shadow
+    color[0u] /= 2;
+    color[1u] /= 2;
+    color[2u] /= 2;
+#elif defined(COLOR_16BIT)
+    // RGB565 with swapped bytes: swap them back, halve each of the three
+    // components (the mask clears the bit each one gets from its neighbour)
+    // and swap the bytes again
+    uint16_t c = static_cast<uint16_t>((buf[i] >> 8) | (buf[i] << 8));
+    c = (c >> 1) & 0x7BEFu;
+    buf[i] = static_cast<color_t>((c >> 8) | (c << 8));
+#endif
+  }
+}
 
 // *****************************************************************************
 // ***   Constructor   *********************************************************
@@ -264,71 +306,30 @@ void ShadowBox::SetParams(int32_t x, int32_t y, int32_t w, int32_t h)
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
 void ShadowBox::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
   // Draw only if needed
   if((line >= y_start) && (line <= y_end))
   {
-    // Find start x position
-    int32_t start = x_start - start_x;
-    // Find start x position
-    int32_t end = x_end - start_x;
-    // Have sense draw only if end pointer in buffer
-    if(end > 0)
-    {
-      // Prevent write in memory before buffer
-      if(start < 0) start = 0;
-      // Prevent buffer overflow
-      if(end >= n) end = n - 1;
-      // Fill the line
-      for(int32_t i = start; i <= end; i++)
-      {
-#if defined(COLOR_24BIT)
-        // Convert pointer to uint8_t to process color components individually
-        uint8_t* color = reinterpret_cast<uint8_t*>(&buf[i]);
-        // Process shadow
-        color[0u] /= 2;
-        color[1u] /= 2;
-        color[2u] /= 2;
-#elif defined(COLOR_16BIT)
-        /// TODO: Implement 16 bit shadow processing
-#endif
-      }
-    }
+    ShadowBuf(buf, n, x_start - start_x, x_end - start_x);
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
-void ShadowBox::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void ShadowBox::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
 {
   // Draw only if needed
-  if((row >= x_start) && (row <= x_end))
+  if((column >= x_start) && (column <= x_end))
   {
-    // Find start x position
-    int32_t start = y_start - start_y;
-    // Prevent write in memory before buffer
-    if(start < 0) start = 0;
-    // Find start x position
-    int32_t end = y_end - start_y;
-    // Prevent buffer overflow
-    if(end >= n) end = n - 1;
-    // Have sense draw only if end pointer in buffer
-    if(end > 0)
-    {
-      for(int32_t i = start; i <= end; i++)
-      {
-        // Convert pointer to uint8_t to process color components individually
-        uint8_t* color = reinterpret_cast<uint8_t*>(&buf[i]);
-        // Process shadow
-        color[0u] /= 2;
-        color[1u] /= 2;
-        color[2u] /= 2;
-      }
-    }
+    ShadowBuf(buf, n, y_start - start_y, y_end - start_y);
   }
 }
+#endif
 
 #endif
 
@@ -372,6 +373,7 @@ void Line::SetParams(int32_t x1, int32_t y1, int32_t x2, int32_t y2, color_t c)
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
 void Line::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
   // Draw only if needed
@@ -407,46 +409,52 @@ void Line::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
     if(y == line)
     {
       // Go and draw line
-      while(x != end_x)
+      while(true)
       {
+        // Draw dot only if it inside buffer
         if((x >= 0) && (x < n)) buf[x] = color;
+        // Last dot of the line - nothing to draw anymore
+        if((x == end_x) && (y == y_end)) break;
         const int32_t error2 = error * 2;
-        if(error2 > -deltaY) 
+        if(error2 > -deltaY)
         {
           error -= deltaY;
           x += signX;
         }
-        if(error2 < deltaX) 
+        // Next dot belongs to the next screen line - done with this one
+        if(error2 < deltaX)
         {
           break;
         }
       }
-      // Draw last dot if x is equal to end_x
-      if((x == end_x) && (x >= 0) && (x < n)) buf[x] = color;
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
-void Line::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void Line::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
 {
   // Draw only if needed
-  if((row >= x_start) && (row <= x_end))
+  if(((column >= x_start) && (column <= x_end)) || ((column >= x_end) && (column <= x_start)))
   {
-    const int32_t deltaX = abs(y_end - y_start);
-    const int32_t deltaY = abs(x_end - x_start);
-    const int32_t signX = y_start < y_end ? 1 : -1;
-    const int32_t signY = x_start < x_end ? 1 : -1;
+    // The same steps as DrawInBufW() makes, so both draw the same dots
+    const int32_t deltaX = abs(x_end - x_start);
+    const int32_t deltaY = abs(y_end - y_start);
+    const int32_t signX = x_start < x_end ? 1 : -1;
+    const int32_t signY = y_start < y_end ? 1 : -1;
 
     int32_t error = deltaX - deltaY;
 
-    int32_t x = y_start - start_y;
-    int32_t y = x_start;
+    int32_t x = x_start;
+    int32_t y = y_start - start_y;
 
-    int32_t end_x = y_end - start_y;
-    while((x != end_x || y != x_end) && (y != row))
+    int32_t end_y = y_end - start_y;
+    // Go through cycle until reach end of line or current column
+    while((x != x_end || y != end_y) && (x != column))
     {
       const int32_t error2 = error * 2;
       if(error2 > -deltaY)
@@ -461,28 +469,29 @@ void Line::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
       }
     }
 
-    // If we found current line
-    if(y == row)
+    // If we found current column
+    if(x == column)
     {
       // Go and draw line
-      do
+      while(true)
       {
-        if((x >= 0) && (x < n)) buf[x] = color;
+        // Draw dot only if it inside buffer
+        if((y >= 0) && (y < n)) buf[y] = color;
+        // Last dot of the line - nothing to draw anymore
+        if((x == x_end) && (y == end_y)) break;
         const int32_t error2 = error * 2;
-        if(error2 > -deltaY)
-        {
-          error -= deltaY;
-          x += signX;
-        }
+        // Next dot belongs to the next column - done with this one
+        if(error2 > -deltaY) break;
         if(error2 < deltaX)
         {
-          break;
+          error += deltaX;
+          y += signY;
         }
       }
-      while((x != end_x) || (y != x_end));
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // *****************************************************************************
@@ -543,9 +552,9 @@ void Circle::SetColor(color_t c)
 }
 
 // *****************************************************************************
-// ***   Put line in buffer   **************************************************
+// ***   Put one line of circle in buffer   ************************************
 // *****************************************************************************
-void Circle::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
+void Circle::DrawCircleLine(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
   // Draw only if needed
   if((line >= y_start) && (line <= y_end))
@@ -554,6 +563,12 @@ void Circle::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
     // calculate actual position
     int32_t x0 = x_start + radius - start_x;
     int32_t y0 = y_start + radius;
+    // Circle with zero radius is one dot in the center, filled or not, even or not
+    if(radius == 0)
+    {
+      if((line == y0) && (x0 >= 0) && (x0 < n)) buf[x0] = color;
+      return;
+    }
     // Variable for calculations, both for two branches
     int32_t t1 = radius >> 4;
 
@@ -639,25 +654,25 @@ void Circle::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
-void Circle::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_TOP_BOTTOM)
+void Circle::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
-  if((row >= x_start) && (row <= x_end))
-  {
-    // Find start x position
-    int32_t start = y_start - start_y;
-    // Prevent write in memory before buffer
-    if(start < 0) start = 0;
-    // Find start x position
-    int32_t end = y_end - start_y;
-    // Prevent buffer overflow
-    if(end > n) end = n;
-    // Have sense draw only if end pointer in buffer
-    if(end > 0)
-    {
-      for(int32_t i = start; i < end; i++) buf[i] = color;
-    }
-  }
+  DrawCircleLine(buf, n, line, start_x);
 }
+#endif
+
+// *****************************************************************************
+// ***   Put line in buffer   **************************************************
+// *****************************************************************************
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void Circle::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
+{
+  // Circle is symmetric about its diagonal: screen column "column", read from
+  // the top, is the same as line "column - x_start" of the circle, read from
+  // the left. So the column is drawn by DrawCircleLine() with x and y swapped.
+  DrawCircleLine(buf, n, y_start + (column - x_start), start_y + (x_start - y_start));
+}
+#endif
 
 // *****************************************************************************
 // ***   Place line or two dots in buffer   ************************************
@@ -666,17 +681,34 @@ void Circle::UpdateBuffer(color_t* buf, int32_t n, int32_t xl, int32_t xr)
 {
   if(fill)
   {
+    // Column of the right dot: one to the left for an even circle
+    int32_t xr_idx = even ? xr - 1 : xr;
+    // On the top and the bottom lines of an even circle the right dot is on
+    // the left side of the left one. Filled line have to cover both of them,
+    // as outline does.
+    if(xr_idx < xl)
+    {
+      int32_t tmp = xl;
+      xl = xr_idx;
+      xr_idx = tmp;
+    }
+    // Prevent write in memory before buffer
     if(xl < 0) xl = 0;
-    if(xr < n) n = xr + (even ? 0 : 1); // We have to draw line from xl to xr including both coordinates, so we have to set n to xr + 1
-    for(;xl < n; xl++)
+    // Prevent buffer overflow
+    if(xr_idx >= n) xr_idx = n - 1;
+    // We have to draw line from xl to xr_idx including both coordinates
+    for(;xl <= xr_idx; xl++)
     {
       buf[xl] = color;
     }
   }
   else
   {
-    if((xl > 0) && (xl < n)) buf[xl] = color;
-    if((xr > 0) && (xr < n)) buf[even ? xr - 1 : xr] = color;
+    // Column of the right dot: one to the left for an even circle
+    int32_t xr_idx = even ? xr - 1 : xr;
+    // Index 0 is the first column of the buffer and must be drawn too
+    if((xl >= 0) && (xl < n)) buf[xl] = color;
+    if((xr_idx >= 0) && (xr_idx < n)) buf[xr_idx] = color;
   }
 }
 
@@ -734,13 +766,17 @@ void Triangle::SetParams(int32_t x1, int32_t y1, int32_t x2, int32_t y2, int32_t
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
 void Triangle::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
   // Draw only if needed
   if((line >= y_start) && (line <= y_end))
   {
-    int32_t x_min = 10000;
-    int32_t x_max = -1;
+    // Minimum and maximum x of triangle sides on given screen line. They are
+    // found before clipping: filled line must not depend on which part of
+    // triangle is inside the buffer.
+    int32_t x_min = INT32_MAX;
+    int32_t x_max = INT32_MIN;
     // Find minimum and maximum x for given screen line
     for(uint8_t i = 0u; i < 3u; i++)
     {
@@ -758,7 +794,7 @@ void Triangle::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x
         int32_t y = lines[i].y1;
 
         int32_t end_x = lines[i].x2 - start_x;
-        // Go trough cycle until reach end of line or current line
+        // Go through cycle until reach end of line or current line
         while((x != end_x || y != lines[i].y2) && (y != line))
         {
           const int32_t error2 = error * 2;
@@ -776,47 +812,132 @@ void Triangle::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x
         // If we found current line
         if(y == line)
         {
-          // Go and draw line
-          do
+          // Go along the line
+          while(true)
           {
-            if((x >= 0) && (x < n))
+            if(fill == false)
             {
-              if(fill == false) buf[x] = color;
-              else
-              {
-                x_min = x_min > x ? x : x_min;
-                x_max = x_max < x ? x : x_max;
-              }
+              // Put dot in buffer only if visible
+              if((x >= 0) && (x < n)) buf[x] = color;
             }
+            else
+            {
+              x_min = x_min > x ? x : x_min;
+              x_max = x_max < x ? x : x_max;
+            }
+            // Last dot of the side is processed - nothing to do anymore
+            if((x == end_x) && (y == lines[i].y2)) break;
             const int32_t error2 = error * 2;
             if(error2 > -deltaY) 
             {
               error -= deltaY;
               x += signX;
             }
-            if(error2 < deltaX) 
-            {
-              break;
-            }
+            // Side continues on the next line
+            if(error2 < deltaX) break;
           }
-          while((x != end_x) || (y != lines[i].y2));
         }
       }
     }
-    if(fill)
+    if(fill && (x_max >= x_min))
     {
-      for(uint16_t i = x_min; i <= x_max; i++)
+      // Prevent write in memory before buffer
+      if(x_min < 0) x_min = 0;
+      // Prevent buffer overflow
+      if(x_max >= n) x_max = n - 1;
+      // Fill the line
+      for(int32_t i = x_min; i <= x_max; i++)
       {
         buf[i] = color;
       }
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
-void Triangle::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void Triangle::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
 {
-  // Not implemented
+  // Draw only if needed
+  if((column >= x_start) && (column <= x_end))
+  {
+    // Minimum and maximum y of triangle sides in given column. They are
+    // found before clipping: filled column must not depend on which part of
+    // triangle is inside the buffer.
+    int32_t y_min = INT32_MAX;
+    int32_t y_max = INT32_MIN;
+    // Find minimum and maximum y for given column
+    for(uint8_t i = 0u; i < 3u; i++)
+    {
+      // Draw only if needed
+      if(((column >= lines[i].x1) && (column <= lines[i].x2)) || ((column >= lines[i].x2) && (column <= lines[i].x1)))
+      {
+        // The same steps as DrawInBufW() makes, so both draw the same dots
+        const int32_t deltaX = abs(lines[i].x2 - lines[i].x1);
+        const int32_t deltaY = abs(lines[i].y2 - lines[i].y1);
+        const int32_t signX = lines[i].x1 < lines[i].x2 ? 1 : -1;
+        const int32_t signY = lines[i].y1 < lines[i].y2 ? 1 : -1;
+
+        int32_t error = deltaX - deltaY;
+
+        int32_t x = lines[i].x1;
+        int32_t y = lines[i].y1 - start_y;
+
+        int32_t end_y = lines[i].y2 - start_y;
+        // Go through cycle until reach end of side or current column
+        while((x != lines[i].x2 || y != end_y) && (x != column))
+        {
+          const int32_t error2 = error * 2;
+          if(error2 > -deltaY)
+          {
+            error -= deltaY;
+            x += signX;
+          }
+          if(error2 < deltaX)
+          {
+            error += deltaX;
+            y += signY;
+          }
+        }
+        // If we found current column
+        if(x == column)
+        {
+          // Go along the side
+          while(true)
+          {
+            if(fill == false)
+            {
+              // Put dot in buffer only if visible
+              if((y >= 0) && (y < n)) buf[y] = color;
+            }
+            else
+            {
+              y_min = y_min > y ? y : y_min;
+              y_max = y_max < y ? y : y_max;
+            }
+            // Last dot of the side is processed - nothing to do anymore
+            if((x == lines[i].x2) && (y == end_y)) break;
+            const int32_t error2 = error * 2;
+            // Side continues in the next column
+            if(error2 > -deltaY) break;
+            if(error2 < deltaX)
+            {
+              error += deltaX;
+              y += signY;
+            }
+          }
+        }
+      }
+    }
+    // A filled column of the triangle is the same as the dots of its sides
+    // in this column and everything between them
+    if(fill && (y_max >= y_min))
+    {
+      FillBuf(buf, n, y_min, y_max, color);
+    }
+  }
 }
+#endif

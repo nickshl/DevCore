@@ -21,6 +21,21 @@
 #include "UiCheckbox.h"
 
 // *****************************************************************************
+// ***   Fill part of the buffer   *********************************************
+// *****************************************************************************
+// Fills cells from..to (both included) of a buffer of n cells. Parts outside
+// the buffer are skipped.
+static inline void FillBuf(color_t* buf, int32_t n, int32_t from, int32_t to, color_t c)
+{
+  // Prevent write in memory before buffer
+  if(from < 0) from = 0;
+  // Prevent buffer overflow
+  if(to >= n) to = n - 1;
+  // Fill the cells
+  for(int32_t i = from; i <= to; i++) buf[i] = c;
+}
+
+// *****************************************************************************
 // ***   Constructor   *********************************************************
 // *****************************************************************************
 UiCheckbox::UiCheckbox(int32_t x, int32_t y, bool is_checked, bool is_active)
@@ -59,41 +74,32 @@ void UiCheckbox::SetChecked(bool is_checked)
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
 void UiCheckbox::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
-  color_t color;
   // Draw only if needed
   if((line >= y_start) && (line <= y_end))
   {
-    // Find start x position
-    int32_t start = x_start - start_x;
-    // Prevent write in memory before buffer
-    if(start < 0) start = 0;
-    // Find start x position
-    int32_t end = x_end - start_x;
-    // Prevent buffer overflow
-    if(end > n) end = n;
-    if(checked) color = COLOR_YELLOW;
-    else        color = COLOR_MAGENTA;
-    // Have sense draw only if end pointer in buffer
-    if(x_end > 0)
-    {
-      // If fill or first/last row - must be solid
-      if(true || line == y_start || line == y_end)
-      {
-        for(int32_t i = start; i <= end; i++) buf[i] = color;
-      }
-    }
+    // Checkbox is a solid square for now
+    FillBuf(buf, n, x_start - start_x, x_end - start_x, checked ? COLOR_YELLOW : COLOR_MAGENTA);
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
-void UiCheckbox::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void UiCheckbox::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
 {
-  // FIX ME: implement for Vertical Update Mode too 
+  // Draw only if needed
+  if((column >= x_start) && (column <= x_end))
+  {
+    // Checkbox is a solid square for now
+    FillBuf(buf, n, y_start - start_y, y_end - start_y, checked ? COLOR_YELLOW : COLOR_MAGENTA);
+  }
 }
+#endif
 
 // *****************************************************************************
 // ***   Action   **************************************************************

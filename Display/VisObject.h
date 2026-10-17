@@ -143,18 +143,26 @@ class VisObject
     virtual Result Move(int32_t x, int32_t y, bool is_delta = false);
 
     // *************************************************************************
-    // ***   DrawInBufH   ******************************************************
-    // *************************************************************************
-    // * Draw one horizontal line of object in specified buffer.
-    // * Each derived class must implement this function.
-    virtual void DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y = 0) = 0;
-
-    // *************************************************************************
     // ***   DrawInBufW   ******************************************************
     // *************************************************************************
-    // * Draw one vertical line of object in specified buffer.
+    // * DrawInBufW: Draw In Buffer along Width. The buffer is one screen
+    // * line (y = line), from screen column start_x. Used by Top to Bottom
+    // * update mode.
     // * Each derived class must implement this function.
+#if defined(USE_UPDATE_TOP_BOTTOM)
     virtual void DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x = 0) = 0;
+#endif
+
+    // *************************************************************************
+    // ***   DrawInBufH   ******************************************************
+    // *************************************************************************
+    // * DrawInBufH: Draw In Buffer along Height. The buffer is one screen
+    // * column (x = column), from screen line start_y. Used by Left to Right
+    // * update mode.
+    // * Each derived class must implement this function.
+#if defined(USE_UPDATE_LEFT_RIGHT)
+    virtual void DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y = 0) = 0;
+#endif
 
     // *************************************************************************
     // ***   Action   **********************************************************

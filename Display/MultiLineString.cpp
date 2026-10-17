@@ -279,6 +279,7 @@ void MultiLineString::SetAlignment(alignment_t a)
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
 void MultiLineString::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
   // Draw only if needed
@@ -332,22 +333,19 @@ void MultiLineString::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t 
       ; // Do nothing
     }
 
-    // Process spacing
-    if(font_line >= GetFontH())
+    // Background fills whole object: every line of it, spacing rows too,
+    // and full object width, not only the text
+    if(transpatent_bg == false)
     {
-      if(transpatent_bg == false)
-      {
-        // While we have symbols
-        while((*str != '\0') && (*str != '\n'))
-        {
-          if((x >= 0) && (x < n))
-          {
-            buf[x++] = bg_color;
-          }
-        }
-      }
+      int32_t from = x_start - start_x;
+      int32_t to = x_end - start_x;
+      if(from < 0) from = 0;
+      if(to >= n) to = n - 1;
+      for(int32_t i = from; i <= to; i++) buf[i] = bg_color;
     }
-    else // Process text
+
+    // Spacing rows have no symbol data
+    if(font_line < GetFontH())
     {
       // While we have symbols
       while((*str != '\0') && (*str != '\n'))
@@ -366,21 +364,10 @@ void MultiLineString::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t 
         {
           for(uint8_t i = 0u; i < scale; i++)
           {
-            // Put color in buffer only if visible
-            if((x >= 0) && (x < n))
+            // Put color in buffer only if visible (background is already there)
+            if((x >= 0) && (x < n) && ((b&1) == 1))
             {
-              if((b&1) == 1)
-              {
-                buf[x] = txt_color;
-              }
-              else if(transpatent_bg == false)
-              {
-                buf[x] = bg_color;
-              }
-              else
-              {
-                // Empty statement
-              }
+              buf[x] = txt_color;
             }
             x++;
           }
@@ -392,14 +379,86 @@ void MultiLineString::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t 
     }
   }
 }
+#endif
 
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
-void MultiLineString::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void MultiLineString::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
 {
-  // Not implemented
+  // Draw only if needed
+  if((column >= x_start) && (column <= x_end) && (string != nullptr) && (font_ptr != nullptr))
+  {
+    // Background fills whole object: every line of it, spacing rows too,
+    // and full object width, not only the text
+    if(transpatent_bg == false)
+    {
+      int32_t from = y_start - start_y;
+      int32_t to = y_end - start_y;
+      if(from < 0) from = 0;
+      if(to >= n) to = n - 1;
+      for(int32_t i = from; i <= to; i++) buf[i] = bg_color;
+    }
+    // Width of one symbol in pixels
+    int32_t char_w = GetFontW() * scale;
+    // Bytes per one symbol line
+    uint32_t bytes_per_line = GetFontBytePerChar() / GetFontH();
+    // Pointer to the current text line. This function doesn't use the line
+    // cache of DrawInBufW(): text lines are walked for each column.
+    const char* str = string;
+    // Y position of the current text line in buffer
+    int32_t line_y = y_start - start_y;
+    // For each text line
+    while(true)
+    {
+      // Text line length in symbols
+      int32_t len = GetStringLength(str);
+      // Column inside the text line: the same alignment as in DrawInBufW()
+      int32_t col = column - x_start;
+      if(alignment == CENTER)
+      {
+        col -= (width - len * char_w) / 2;
+      }
+      else if(alignment == RIGHT)
+      {
+        col -= width - len * char_w;
+      }
+      else
+      {
+        ; // Do nothing
+      }
+      // Draw only if this column has a symbol of this line
+      if((col >= 0) && (col < len * char_w))
+      {
+        // Get pointer to character data
+        const uint8_t* char_ptr = font_ptr->GetCharGataPtr(str[col / char_w]);
+        // Column inside the symbol
+        uint32_t cx = (col % char_w) / scale;
+        // Current Y position in buffer
+        int32_t y = line_y;
+        // Get symbols lines
+        for(uint32_t i = 0u; i < GetFontH(); i++)
+        {
+          // Find bit of this column in the symbol line
+          bool dot = ((char_ptr[i * bytes_per_line + cx / 8u] >> (cx % 8u)) & 1u) != 0u;
+          for(uint8_t k = 0u; k < scale; k++)
+          {
+            // Put color in buffer only if visible
+            if(dot && (y >= 0) && (y < n)) buf[y] = txt_color;
+            y++;
+          }
+        }
+      }
+      // Go to the next text line, if any
+      str += len;
+      if(*str == '\0') break;
+      str++;
+      line_y += line_height;
+    }
+  }
 }
+#endif
 
 // *****************************************************************************
 // ***   Private: GetStringCount   *********************************************

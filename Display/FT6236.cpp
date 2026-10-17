@@ -27,7 +27,7 @@ Result FT6236::Init(void)
 {
   Result result = Result::RESULT_OK;
 
-  // Timeout shouln't be less than 2. One mean that timeout can be anywhere between
+  // Timeout shouldn't be less than 2. One mean that timeout can be anywhere between
   // 0 and 1 ms, in some cases it cause to fail by timeout. 2 mean that timeout
   // will be between 1 and 2 ms which should be enough for byte transfer.
   iic.SetTxTimeout(2u);
@@ -184,7 +184,7 @@ bool FT6236::GetXY(int32_t& x, int32_t& y)
         y = tmp;
         break;
 
-      case ITouchscreen::ROTATION_TOP: // Intentional fall trough - for TOP rotation we should't do anything
+      case ITouchscreen::ROTATION_TOP: // Intentional fall through - for TOP rotation we shouldn't do anything
       default:
         break;
     }

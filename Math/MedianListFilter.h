@@ -163,7 +163,7 @@ template <class T, int N, class IT = uint16_t> class MedianListFilter
           else                         InsertAfter(idx, position);
           // If we placed new element on the same side as removed value, median
           // index should not be advanced. If it placed on opposite side of
-          // median - we should advance it in that direction to keep in in the
+          // median - we should advance it in that direction to keep it in the
           // middle.
           if(removed_value > median_data.value)
           {
@@ -185,7 +185,7 @@ template <class T, int N, class IT = uint16_t> class MedianListFilter
           else                          InsertBefore(idx, position);
           // If we placed new element on the same side as removed value, median
           // index should not be advanced. If it placed on opposite side of
-          // median - we should advance it in that direction to keep in in the
+          // median - we should advance it in that direction to keep it in the
           // middle.
           if(removed_value < median_data.value)
           {

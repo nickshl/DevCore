@@ -18,6 +18,11 @@
 // *****************************************************************************
 // ***   Includes   ************************************************************
 // *****************************************************************************
+#include "DevCfg.h"
+
+// This wrapper is compiled only when DevCfgUsr.h selects it
+#if defined(FREERTOS_WRAPPER)
+
 #include "RtosSemaphore.h"
 #include "Rtos.h"
 
@@ -41,7 +46,7 @@ RtosSemaphore::RtosSemaphore()
 // *****************************************************************************
 RtosSemaphore::~RtosSemaphore()
 {
-  if(semaphore == nullptr)
+  if(semaphore != nullptr)
   {
     vSemaphoreDelete(semaphore);
   }
@@ -93,7 +98,7 @@ Result RtosSemaphore::Give()
 {
   Result result;
   // Variable for check result
-  BaseType_t res = xSemaphoreGive(semaphore);
+  BaseType_t res = pdFALSE;
 
   // Check handler mode
   if(Rtos::IsInHandlerMode())
@@ -123,3 +128,5 @@ Result RtosSemaphore::Give()
   // Return result
   return result;
 }
+
+#endif

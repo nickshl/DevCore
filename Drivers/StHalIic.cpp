@@ -106,11 +106,14 @@ Result StHalIic::Transfer(uint16_t addr, uint8_t* tx_buf_ptr, uint32_t tx_size, 
     // Variable for store result from the HAL
     HAL_StatusTypeDef hal_result = HAL_OK;
 
+    // Build memory address
+    uint16_t mem_addr = (uint16_t)tx_buf_ptr[0u] | ((tx_size == 2u) ? ((uint16_t)tx_buf_ptr[1u] << 8u) : 0);
+
     // Shift address one bit left - HAL blow away LSB, not MSB.
     addr <<= 1u;
 
     // Transmit data
-    hal_result = HAL_I2C_Mem_Read(&hi2c, addr, ((uint16_t)tx_buf_ptr[1u] << 8u) | (uint16_t)tx_buf_ptr[0u], tx_size, rx_buf_ptr, rx_size, i2c_tx_timeout_ms);
+    hal_result = HAL_I2C_Mem_Read(&hi2c, addr, mem_addr, (tx_size == 1u) ? I2C_MEMADD_SIZE_8BIT : I2C_MEMADD_SIZE_16BIT, rx_buf_ptr, rx_size, i2c_tx_timeout_ms);
 
     // Convert operation result to Result
     result = ConvertResult(hal_result);
@@ -265,7 +268,7 @@ Result StHalIic::ConvertResult(HAL_StatusTypeDef hal_result)
       break;
 
     default:
-      result = Result::ERR_SPI_UNKNOWN;
+      result = Result::ERR_I2C_UNKNOWN;
       break;
   }
 

@@ -5,7 +5,7 @@
 Portability is the central design goal. DevCore is **not tied to any specific MCU or RTOS**:
 
 - **Architecture independence** comes from a hardware-abstraction layer. Today the repository ships STM32 HAL drivers, but the framework depends only on the abstract interfaces (`IGpio`, `IIic`, `ISpi`, …). To target a different architecture, you replace the drivers — nothing above that layer changes.
-- **RTOS independence** comes from a thin wrapper. DevCore currently runs on FreeRTOS, but every RTOS call goes through the wrapper in `FreeRtosWrapper/`. To run on a different RTOS, you re-implement that wrapper for it; the framework and your application are unaffected.
+- **RTOS independence** comes from a thin wrapper. DevCore currently runs on FreeRTOS, but every RTOS call goes through the wrapper in `FreeRtosWrapper/`. To run on a different RTOS, you re-implement that wrapper for it; the framework and your application are unaffected. A second wrapper, `StdRtosWrapper/`, runs DevCore on a PC on top of C++ standard library threads.
 
 You normally work at the top of the stack — you subclass `AppTask`, build a screen out of visual objects, and let the framework run. You only reach down into the lower layers when a specific need forces you to, or when you are porting DevCore to new hardware or a new RTOS. A concrete [porting checklist](#porting-to-another-rtos-or-mcu) is at the end of the RTOS Wrapper section.
 
@@ -93,13 +93,16 @@ Placement `new`/`delete` forms are also defined (standard no-ops), so you don't 
 
 ### Step 1 — Create your user configuration
 
-Copy `DevCfgUsrExample.h` into your project, rename it to **`DevCfgUsr.h`** on your include path, and set at least the RTOS-wrapper selection, the display buffer length, the `Break()` macro, and (optionally) which optional subsystems to compile in:
+Copy `DevCfgUsrExample.h` into your project, rename it to **`DevCfgUsr.h`** on your include path, and set at least the RTOS-wrapper selection, the display update mode, the display buffer length, the `Break()` macro, and (optionally) which optional subsystems to compile in:
 
 ```cpp
 // DevCfgUsr.h
 #include "stm32f4xx.h"        // your MCU's HAL header
 
 #define FREERTOS_WRAPPER          // selects the RTOS wrapper (required)
+
+#define USE_UPDATE_TOP_BOTTOM     // display update mode(s) (at least one required)
+//#define USE_UPDATE_LEFT_RIGHT
 
 #define DISPLAY_MAX_BUF_LEN  320  // see the Display System section for sizing
 
@@ -112,7 +115,11 @@ Copy `DevCfgUsrExample.h` into your project, rename it to **`DevCfgUsr.h`** on y
 // #define UPDATE_AREA_ENABLED
 ```
 
-`FREERTOS_WRAPPER` selects which RTOS wrapper DevCore compiles against; it's read by `DevCfgRtos.h`, which `#error`s if no wrapper is specified. This is the single switch a port to a different RTOS would extend (see [Porting](#porting-to-another-rtos-or-mcu)). `Break()` is the fatal-error hook — it's defined in your config (not framework source), so a non-ARM target supplies its own form; if you leave it undefined, `DevCfg.h` makes it a no-op.
+`FREERTOS_WRAPPER` selects which RTOS wrapper DevCore compiles against; it's read by `DevCfgRtos.h`, which `#error`s if no wrapper is specified. This is the single switch a port to a different RTOS would extend (see [Porting](#porting-to-another-rtos-or-mcu)); `STD_RTOS_WRAPPER` is the other option today (see [Running DevCore on a PC](#running-devcore-on-a-pc-stdrtoswrapper)).
+
+`USE_UPDATE_TOP_BOTTOM` and `USE_UPDATE_LEFT_RIGHT` choose which display update modes are compiled in; `DevCfg.h` `#error`s if neither is defined. Each mode has its own draw function in every visual object (`DrawInBufW` for top-to-bottom, `DrawInBufH` for left-to-right), and the function of a mode you don't define is not compiled at all — no code, no vtable entry. Define only the mode you use; define both only if you switch between them at run time (see [`SetUpdateMode`](#displaydrv--the-render-task)).
+
+`Break()` is the fatal-error hook — it's defined in your config (not framework source), so a non-ARM target supplies its own form; if you leave it undefined, `DevCfg.h` makes it a no-op.
 
 `DevCfgUsrExample.h` also defines `APPLICATION_TASK_STACK_SIZE` and `APPLICATION_TASK_PRIORITY`. These are **conventions for your own tasks** — nothing inside DevCore reads them. They exist so your `AppTask` constructors have one obvious place to pull stack/priority numbers from. The full list of defines DevCore itself consumes is in the [Configuration Reference](#appendix-configuration-reference).
 
@@ -443,7 +450,7 @@ ST7789  lcd(240, 240, spi, cs, dc);        // … or no reset pin at all
 - with `COLOR_24BIT` (4-byte `color_t`) it **shrinks** to 3 bytes/px — no extra space needed;
 - with `COLOR_3BIT` two pixels are packed per byte.
 
-How big the buffer must be is driven by the longest scan line, and **that depends on the update mode** (see [`SetUpdateMode`](#displaydrv--the-render-task)): in `UPDATE_TOP_BOTTOM` a line spans the display width, but `UPDATE_LEFT_RIGHT` rotates the panel 90°, so a line spans the *height*. Because the mode is switchable at runtime, `DISPLAY_MAX_BUF_LEN` must satisfy **both** axes — for ILI9488 with `COLOR_16BIT`, at least `max(width, height) × 3 / 2`. `DisplayDrv::InitTask` validates this against the display's reported per-line byte count for both dimensions and traps (a fatal `Break()`) at start-up if the buffer is too small, so an undersized buffer fails loudly at init rather than corrupting memory mid-render.
+How big the buffer must be is driven by the longest scan line, and **that depends on the update mode** (see [`SetUpdateMode`](#displaydrv--the-render-task)): in `UPDATE_TOP_BOTTOM` a line spans the display width, but `UPDATE_LEFT_RIGHT` rotates the panel 90°, so a line spans the *height*. Because rotation (and, with both modes compiled in, the update mode) can change at runtime, `DISPLAY_MAX_BUF_LEN` must satisfy **both** axes — for ILI9488 with `COLOR_16BIT`, at least `max(width, height) × 3 / 2`. `DisplayDrv::InitTask` validates this against the display's reported per-line byte count for both dimensions and traps (a fatal `Break()`) at start-up if the buffer is too small, so an undersized buffer fails loudly at init rather than corrupting memory mid-render.
 
 (`color_t` and the `COLOR_*` defines are explained under [Writing a Custom Visual Object](#writing-a-custom-visual-object) and in the [Configuration Reference](#appendix-configuration-reference).)
 
@@ -466,7 +473,7 @@ DisplayDrv& disp = DisplayDrv::GetInstance();
 disp.InitTask(lcd, touch);          // touch optional
 disp.SetRotation(IDisplay::ROTATION_LEFT);   // TOP / LEFT / BOTTOM / RIGHT
 disp.SetBackgroundColor(COLOR_BLACK);
-disp.SetUpdateMode(DisplayDrv::UPDATE_TOP_BOTTOM);   // or UPDATE_LEFT_RIGHT
+disp.SetUpdateMode(DisplayDrv::UPDATE_LEFT_RIGHT);   // only if both modes are compiled in
 
 // Safe multi-object changes from an application task:
 disp.LockDisplay();
@@ -489,7 +496,9 @@ disp.TouchCalibrate();              // interactive resistive-touch calibration
 
 `DisplayDrv` renders into a double line-buffer one scan line at a time, streaming each finished line over DMA while composing the next — which is exactly why custom visual objects must follow the drawing contract below. Its loop wakes either when `UpdateDisplay()` signals it **or on a 50 ms timeout**, so the touchscreen is polled about 20 times a second even when nothing is being redrawn. `LockDisplay()` takes a recursive mutex, so nested lock/unlock pairs are safe.
 
-`SetUpdateMode` chooses the scan direction. `UPDATE_TOP_BOTTOM` draws horizontal lines top to bottom; `UPDATE_LEFT_RIGHT` draws vertical columns left to right, which it implements by rotating the panel 90° (it applies `rotation - 1` to the controller). The visible effect is the same image — the difference is the order pixels reach the panel, which matters for tearing on some displays and for the line-buffer sizing noted above (in `UPDATE_LEFT_RIGHT` a "line" is as long as the display is *tall*). Switching modes invalidates the whole screen. Custom objects support the column case via `DrawInBufH` (see below).
+The update mode is the scan direction. `UPDATE_TOP_BOTTOM` draws horizontal screen lines top to bottom with each object's `DrawInBufW`; `UPDATE_LEFT_RIGHT` draws vertical screen columns with each object's `DrawInBufH`, which it implements by rotating the panel 90° (it applies `rotation - 1` to the controller, so the panel's first line is the rightmost screen column). The visible effect is the same image — the difference is the order pixels reach the panel, which matters for tearing on some displays and for the line-buffer sizing noted above (in `UPDATE_LEFT_RIGHT` a "line" is as long as the display is *tall*), and that some objects are cheaper to draw by column (see [Writing a Custom Visual Object](#writing-a-custom-visual-object)).
+
+Which modes exist is decided at compile time in `DevCfgUsr.h` (see [Step 1](#step-1--create-your-user-configuration)). With one mode defined, the display always uses it, and `SetUpdateMode()` and the `DisplayDrv::UpdateMode` enum don't exist. With both defined, `SetUpdateMode()` switches at run time (the default is `UPDATE_TOP_BOTTOM`). `SetUpdateMode()` and `SetRotation()` drop the update areas queued so far, because they are in the old coordinates, and invalidate the whole screen.
 
 #### Visual object catalogue
 
@@ -560,14 +569,14 @@ TiledMap map(x, y, w, h,
 
 ### Writing a Custom Visual Object
 
-This is the single most important section for extending the display system. A `VisObject` subclass *must* implement two pure-virtual methods; everything else (list membership, z-order, show/hide, touch routing, locking) is handled for you.
+This is the single most important section for extending the display system. A `VisObject` subclass *must* implement the pure-virtual draw method of each update mode compiled in; everything else (list membership, z-order, show/hide, touch routing, locking) is handled for you.
 
 #### How rendering works
 
 `DisplayDrv::Loop()` renders the screen one scan line at a time into a double line buffer. For each line it:
 
 1. fills the buffer with the background colour;
-2. calls `list.DrawInBufW(buf, n, line, start_x)` (or `DrawInBufH` in `UPDATE_LEFT_RIGHT` mode);
+2. calls `list.DrawInBufW(buf, n, line, start_x)` (or `list.DrawInBufH(buf, n, column, start_y)` in `UPDATE_LEFT_RIGHT` mode);
 3. the list iterates every object in z-order (lowest first) and calls the same method on each, so higher-z objects paint over lower-z ones;
 4. runs `PrepareData()` if the driver needs it, then DMA-streams the line while composing the next in the other buffer half.
 
@@ -577,12 +586,27 @@ Throughout the framework a pixel is a `color_t`, whose type is fixed at compile 
 
 #### The two methods you must implement
 
+`DrawInBufW` means **Draw In Buffer along Width**: the buffer is one horizontal screen line. `DrawInBufH` means **Draw In Buffer along Height**: the buffer is one vertical screen column. Each one exists only when its update mode is defined in `DevCfgUsr.h`, so the declarations go inside the same `#if` — with the comment banner above it and `DrawInBufW` first, as in DevCore's own objects:
+
 ```cpp
-virtual void DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x) override;
-virtual void DrawInBufH(color_t* buf, int32_t n, int32_t row,  int32_t start_y) override;
+    // *************************************************************************
+    // ***   DrawInBufW   ******************************************************
+    // *************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
+    virtual void DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x = 0) override;
+#endif
+
+    // *************************************************************************
+    // ***   DrawInBufH   ******************************************************
+    // *************************************************************************
+#if defined(USE_UPDATE_LEFT_RIGHT)
+    virtual void DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y = 0) override;
+#endif
 ```
 
-**`DrawInBufW`** — one horizontal scan line (the default update mode):
+The definitions in your `.cpp` get the same guards.
+
+**`DrawInBufW`** — one horizontal screen line (`UPDATE_TOP_BOTTOM`):
 
 | Param | Meaning |
 |---|---|
@@ -611,13 +635,41 @@ void MyObject::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x
 }
 ```
 
-**`DrawInBufH`** — the transposed case, one vertical column. Here `row` is the **X** coordinate of the column and `start_y` maps to `buf[0]`; check against `x_start/x_end`, map `y_start/y_end` into buffer indices.
+**`DrawInBufH`** — the transposed case, one vertical screen column (`UPDATE_LEFT_RIGHT`):
+
+| Param | Meaning |
+|---|---|
+| `buf` | column buffer, `n` pixels tall |
+| `n` | pixels in the buffer (may be a partial-update sub-height) |
+| `column` | the **X** coordinate of the column being drawn, in the parent list's coordinate space |
+| `start_y` | the **Y** coordinate that maps to `buf[0]`, in the parent list's space |
+
+```cpp
+void MyObject::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
+{
+  // 1. skip columns that don't intersect this object
+  if((column < x_start) || (column > x_end)) return;
+
+  // 2. map the object's Y span into buffer indices
+  int32_t start = y_start - start_y;
+  int32_t end   = y_end   - start_y;
+
+  // 3. clip to the buffer
+  if(end < 0 || start >= n) return;
+  if(start < 0) start = 0;
+  if(end >= n)  end   = n - 1;
+
+  // 4. write pixels
+  for(int32_t i = start; i <= end; i++) buf[i] = color;
+}
+```
 
 #### Key rules
 
 - **Reading the buffer before writing is valid.** It already holds everything drawn by lower-z objects. `ShadowBox` exploits this — it halves each channel of the existing pixels instead of writing an opaque colour.
 - **Coordinates are relative to the parent list, not the screen.** `VisList::DrawInBufW` subtracts its own `x_start`/`y_start` before forwarding `line`/`start_x` to its children, so the child's stored `x_start`/`y_start` and the incoming values share one coordinate space. For objects in the root list this happens to equal screen coordinates (root origin is 0,0); inside a nested `VisList` it does not.
-- **`DrawInBufH` may be left empty.** It exists for cases where horizontal scanning is pathologically inefficient — an oscilloscope trace, for instance, where `DrawInBufW` would scan the whole buffer every line, but `DrawInBufH` can use the column index directly to fetch the single Y value for that X. If your object has no such need, give `DrawInBufH` an empty body and rely on `DrawInBufW`.
+- **`DrawInBufH` must draw the same picture as `DrawInBufW`**, one column at a time. An empty `DrawInBufH` makes the object invisible in `UPDATE_LEFT_RIGHT` mode. If you only use `UPDATE_TOP_BOTTOM`, don't write an empty one — leave `USE_UPDATE_LEFT_RIGHT` undefined and the method isn't declared at all.
+- **Why the column mode exists.** For some objects horizontal scanning is pathologically inefficient — an oscilloscope trace, for instance, where `DrawInBufW` would scan the whole data set every line, but `DrawInBufH` can use the column index directly to fetch the single Y value for that X.
 - **Never block or call RTOS primitives** inside these methods — they run inside `DisplayDrv::Loop()` while the line mutex is held.
 
 ---
@@ -627,6 +679,8 @@ void MyObject::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x
 The UI engine provides three touch widgets — `UiButton`, `UiCheckbox`, and `UiScroll` — each available individually and all pulled in by `<DevCore.h>`. All three are `VisObject`s: you `Show()` them, they live on screen, `DisplayDrv` routes touch to them, and they report back through callbacks.
 
 **Set expectations: this part of DevCore is exploratory.** The widgets grew out of experiments (largely for the [DevBoy](https://github.com/nickshl/devboy) handheld project). `UiButton` is the one that is more or less ready to use as-is; `UiCheckbox` and `UiScroll` are functional but rougher — usable in simple cases, but as much reference code as finished components. (Earlier modal controls, `UiMenu` and `UiMsgBox`, were removed because they depended on the DevBoy-specific input task; these three survived precisely because they are self-contained `VisObject`s with no such dependency.) For anything the widgets don't cover, the supported path is writing your own `VisObject` — the display system underneath is solid, and that's covered in [Writing a Custom Visual Object](#writing-a-custom-visual-object). Expect rough edges and API churn outside `UiButton`; the signature wrinkle below is one example.
+
+All three draw in both update modes (`DrawInBufW` and `DrawInBufH`).
 
 > `UiButton::SetCallback` takes the task by **pointer** (`AppTask*`), while `UiCheckbox::SetCallback` takes it by **reference** (`AppTask&`).
 
@@ -900,7 +954,7 @@ fram.Read(offset, buf, len);
 
 This layer has two audiences. In day-to-day application work you rarely touch it directly — `AppTask` covers most needs — but it is available when you want raw primitives (queues, mutexes, timers). It is also **the layer you re-implement to run DevCore on a different RTOS**: keep these class interfaces identical and back them with another RTOS's calls, and everything above continues to work unchanged.
 
-The wrapper lives in `FreeRtosWrapper/`. Each class wraps one RTOS object and returns `Result` codes.
+The wrapper lives in `FreeRtosWrapper/` (a second one, `StdRtosWrapper/`, is described [below](#running-devcore-on-a-pc-stdrtoswrapper)). Each class wraps one RTOS object and returns `Result` codes.
 
 > **Mind the timeout units — they differ by class.** Queue and timer calls take **milliseconds**; mutex and semaphore waits take **ticks** (`TickType_t`, defaulting to `portMAX_DELAY`), so use `pdMS_TO_TICKS()` there. For queues, a timeout of `UINT32_MAX` ms means block indefinitely.
 
@@ -970,11 +1024,55 @@ RtosTick::DelayUntilMs(wake, 100);    // fixed-rate loops without drift
 RtosTick::Yield();
 ```
 
+### Running DevCore on a PC (`StdRtosWrapper`)
+
+`StdRtosWrapper/` implements the same classes on top of the C++ standard library (`std::thread`, `std::mutex`, `std::recursive_mutex`, `std::condition_variable`, `std::chrono`), so DevCore — `AppTask`, `DisplayDrv`, visual objects, UI widgets — builds and runs on Linux, Windows or macOS. Select it in `DevCfgUsr.h` with `STD_RTOS_WRAPPER` instead of `FREERTOS_WRAPPER`, and build with threads enabled (for GCC, `-pthread`). It is meant for running and testing an application without hardware: give `DisplayDrv` an `IDisplay` implementation that draws into memory, and you can look at the frames it produces.
+
+How it differs from FreeRTOS:
+
+- every task is a `std::thread`; **priorities and stack sizes are ignored** — the operating system schedules the threads;
+- tasks created before **`Rtos::StartScheduler()`** wait for it, as in FreeRTOS. Unlike `vTaskStartScheduler()` it returns, so `main()` can go on (for example to drive a test), but `main()` must not return while tasks run;
+- critical sections, interrupt disable and scheduler suspend are **one global recursive mutex**: they keep other tasks out of the same section only, not out of everything;
+- there are no interrupts: `Rtos::IsInHandlerMode()` is always `false`;
+- one tick is 1 ms; tick timeouts are `uint32_t`, and `UINT32_MAX` means wait forever. FreeRTOS names (`TickType_t`, `portMAX_DELAY`, `pdMS_TO_TICKS()`, `tskIDLE_PRIORITY`) don't exist — code meant for both wrappers uses `RtosTick::MsToTicks()` and the `RTOS_IDLE_TASK_PRIORITY` / `RTOS_MAX_PRIORITIES` / `RTOS_MINIMAL_STACK_SIZE` defines from `DevCfgRtos.h`;
+- `Rtos::Alloc`/`Rtos::Free` are `malloc`/`free`.
+
+It isn't for microcontrollers: the ARM GCC toolchain DevCore is built with on STM32 has no thread support in its C++ library ("Thread model: single"), so `std::thread` and the mutexes aren't available there.
+
+The tests in `Tests/` run DevCore this way (see [Running the Tests](#running-the-tests)).
+
+### Running the Tests
+
+`Tests/` holds tests that build DevCore with `StdRtosWrapper` and run it on a PC, so the display system can be checked without a board. They need CMake 3.16 or newer and a C++20 compiler. They were tested with GCC 13 and Clang 18 on Linux; Windows (MSVC, MinGW) and macOS have not been tried yet and may need fixes. From the DevCore folder:
+
+```sh
+cmake -S Tests -B build
+cmake --build build
+cd build
+ctest --output-on-failure
+```
+
+A Visual Studio generator builds several configurations in one folder: build with `cmake --build build --config Release` and run `ctest -C Release --output-on-failure`; the programs are then in `build/Release/`. Without `-C`, ctest reports that no tests were found.
+
+When everything works, ctest ends with `100% tests passed, 0 tests failed out of 9`, after about 40 seconds (`ctest -j4` runs four tests at a time). `ctest -R Draw16` runs only the tests whose names match, and `--output-on-failure` prints the output of a failed test. Each program can also be run on its own, as below.
+
+| Test | What it checks |
+|---|---|
+| `Draw24`, `Draw16` | Every visual object, including the UI widgets, in 24-bit and 16-bit colour. Each object is drawn line by line with `DrawInBufW` into a picture; then `DrawInBufW` through narrow windows (as in update areas and list edges) and `DrawInBufH`, full height and through windows, must give exactly the same rows and columns, without writing outside the buffer. `Line`, `Triangle`, `Box`, `ShadowBox`, the three text objects, `Image`, `ImageBinary`, `TiledMap` and `VisList` clipping are also compared with reference pictures written in the test |
+| `ModesBoth`, `ModesTB`, `ModesLR` | The update mode options. Built three times: with both modes, with only `USE_UPDATE_TOP_BOTTOM`, with only `USE_UPDATE_LEFT_RIGHT`. A single-mode build doesn't compile if any visual object class still has the other mode's draw function, and must draw a scene with every class exactly as the build with both modes does |
+| `DisplayBoth`, `DisplayMulti`, `DisplayTB`, `DisplayLR` | The real `DisplayDrv` with its task, drawing into `VirtualDisplay` (an `IDisplay` in memory): all four rotations in each update mode, full frames and redraws through update areas (one area, and `MULTIPLE_UPDATE_AREAS`), and an `AppTask` whose timer moves an object. Every frame is compared with a picture of the same objects drawn outside `DisplayDrv`, and saved as a PNG file in `build/png/` |
+
+`TestDraw` also runs one part at a time, and `VERBOSE=1` in the environment prints details of a mismatch: `build/TestDraw16 hv_box`. With an unknown part name it lists the parts. A failed part prints a line such as `Box ... H 204400 columns 27974 wrong ...` and `first mismatch: Box 1x1 fill 0 border 1`, the object to look at first.
+
+`TestDisplay` prints one line per check: `ok` or `FAIL`, what was drawn, how many pixels differ from the reference and where the first one is, and the PNG file of that frame. The files in `build/png/<both|multi|tb|lr>/` are named by update mode (`tb` or `lr`) and rotation: `*_full` is a full frame, `*_areas` the same frame after changes redrawn through update areas only, `*_scroll` after `UiScroll::SetTotal()` and `SetBar()`; `label` and `task_ball` are the last checks. The display is filled with a colour of its own before each full frame, so anything a frame didn't draw shows in the PNG, and the line reports it as "not drawn".
+
+The tests have their own `DevCfgUsr.h` and `main.h` (in `Tests/cfg/`, copied into the build folder by CMake). Every `.cpp` file in `Tests/` is compiled only when `DEVCORE_TESTS` is defined, and every file in `StdRtosWrapper/` only with `STD_RTOS_WRAPPER` (and `FreeRtosWrapper/` only with `FREERTOS_WRAPPER`), so a firmware project that compiles every source file under DevCore is not affected by them.
+
 ### Porting to another RTOS or MCU
 
 The portable design promised in the introduction cashes out as two checklists.
 
-**For a new RTOS**, add a wrapper alongside `FreeRtosWrapper/` exposing the same class interfaces, then wire it into `DevCfgRtos.h` — that header selects the wrapper by config define (`#if defined(FREERTOS_WRAPPER) … #elif defined(YOUR_WRAPPER) …`), so adding a branch there is the whole integration. Verified specifics to carry over:
+**For a new RTOS**, add a wrapper alongside `FreeRtosWrapper/` exposing the same class interfaces, then wire it into `DevCfgRtos.h` — that header selects the wrapper by config define (`#if defined(FREERTOS_WRAPPER) … #elif defined(YOUR_WRAPPER) …`), so adding a branch there is the whole integration. Wrap the body of each of the wrapper's `.cpp` files in `#if defined(YOUR_WRAPPER)` (after `#include "DevCfg.h"`), as `FreeRtosWrapper/` and `StdRtosWrapper/` do: a project that compiles every source file under DevCore then builds only the selected wrapper. `StdRtosWrapper/` is a complete second example of such a wrapper. Verified specifics to carry over:
 
 1. `Rtos::TaskCreate` must stash the per-task `param_ptr` somewhere `Rtos::GetCurrentTaskParam()` can retrieve it from the running task — `AppTask::GetCurrent()` (and through it, `Callback()`'s same-task detection) depends on that round trip. The FreeRTOS port uses the application task tag.
 2. The primitives detect ISR context (`Rtos::IsInHandlerMode`, via the Cortex-M IPSR in this port) and switch to ISR-safe calls internally; preserve that behaviour.
@@ -1051,13 +1149,16 @@ All settings live in your `DevCfgUsr.h`. Defaults shown are what `DevCfg.h` appl
 
 | Define | Default | Purpose |
 |---|---|---|
-| `FREERTOS_WRAPPER` | — (required) | Selects the RTOS wrapper. Read by `DevCfgRtos.h`, which `#error`s if no wrapper is defined |
+| `FREERTOS_WRAPPER` / `STD_RTOS_WRAPPER` | — (one required) | Selects the RTOS wrapper: FreeRTOS, or C++ standard library threads for running on a PC. Read by `DevCfgRtos.h`, which `#error`s if no wrapper is defined |
+| `USE_UPDATE_TOP_BOTTOM` / `USE_UPDATE_LEFT_RIGHT` | — (at least one required) | Display update modes compiled in. `USE_UPDATE_TOP_BOTTOM` compiles every object's `DrawInBufW`, `USE_UPDATE_LEFT_RIGHT` its `DrawInBufH`. With both, `DisplayDrv::SetUpdateMode()` selects one at run time; with one, that mode is always used. `DevCfg.h` `#error`s if neither is defined |
 | `Break()` | no-op if undefined | Fatal-error hook DevCore calls on an unrecoverable condition. Define in your config (e.g. `asm volatile("bkpt #0")` on ARM, or an assert/reset). `DevCfg.h` makes it a no-op if you leave it undefined |
 | `DISPLAY_MAX_BUF_LEN` | 320 | Pixels in each of the two display line buffers. Set to the longest scan line: normally the screen width, but because `UPDATE_LEFT_RIGHT` rotates the panel it must cover `max(width, height)`. For ILI9488 with `COLOR_16BIT`, multiply by 3/2 (the in-place 18-bit expansion). `InitTask` traps at start-up if it's too small |
 | `COLOR_24BIT` / `COLOR_16BIT` / `COLOR_3BIT` | `COLOR_16BIT` | Compile-time `color_t` type used by the whole framework |
 | `UPDATE_AREA_ENABLED` | off | Redraw only invalidated regions instead of the full screen. Without it, `InvalidateArea` returns `ERR_BAD_PARAMETER` |
 | `MULTIPLE_UPDATE_AREAS N` | off | Track up to N independent dirty rectangles (defining it implies `UPDATE_AREA_ENABLED`; the example in `DevCfg.h` uses 32) |
-| `DISPLAY_DEBUG_INFO` | off | Overlay an FPS counter |
+| `DISPLAY_DEBUG_INFO` | off | Overlay an FPS counter (or the touch coordinates while touched). It measures from the start of one `DisplayDrv` loop to the end of its frame, so it includes the wait for `UpdateDisplay()`, and with update areas it times only the area drawn |
+| `DISPLAY_DEBUG_INFO_X` / `DISPLAY_DEBUG_INFO_Y` | 0 / 0 | Screen position of the top left corner of the FPS text |
+| `DISPLAY_DEBUG_INFO_COLOR` / `DISPLAY_DEBUG_INFO_FONT` | `COLOR_MAGENTA` / `Font_4x6` | Colour and font (one of the built-in fonts) of the FPS text |
 | `DISPLAY_DEBUG_AREA` | off | Tint updated regions to visualise redraws |
 | `DISPLAY_DEBUG_TOUCH` | off | Draw a marker at the touch point |
 | `SOUNDDRV_ENABLED` | off | Compile in the `SoundDrv` task |
@@ -1076,13 +1177,15 @@ FreeRTOS-side requirements (`configUSE_APPLICATION_TASK_TAG = 1`, timer-task pri
 ```
 DevCore/
 ├── DevCore.h             Umbrella include — pulls in the whole framework
-├── DevCfgRtos.h          RTOS-wrapper selector (FREERTOS_WRAPPER → FreeRtosWrapper/…)
+├── DevCfgRtos.h          RTOS-wrapper selector (FREERTOS_WRAPPER → FreeRtosWrapper/…,
+│                                                STD_RTOS_WRAPPER → StdRtosWrapper/…)
 ├── DevCfgUsrExample.h    Example user config → copy to your project as DevCfgUsr.h
 ├── DevCfg.h / .cpp       Config hub: includes HAL, user config, color_t, global new/delete
 │
 ├── Framework/            AppTask (task base class) · Result (error type)
 ├── FreeRtosWrapper/      Rtos · RtosQueue · RtosMutex · RtosRecursiveMutex ·
 │                         RtosSemaphore · RtosTimer · RtosTick
+├── StdRtosWrapper/       The same classes on C++ std threads (for running on a PC)
 │
 ├── Interfaces/           IGpio · IIic · ISpi · IUart · IPwm · IDisplay ·
 │                         ITouchscreen · ICallback
@@ -1103,6 +1206,8 @@ DevCore/
 ├── UiEngine/             UiButton · UiCheckbox · UiScroll   (VisObject widgets,
 │                                                             exploratory; UiButton most ready)
 ├── Tasks/                ButtonDrv · SoundDrv
+├── Tests/                PC tests (CMake): TestDraw · TestModes · TestDisplay ·
+│                         VirtualDisplay (IDisplay in memory, PNG output)
 └── Math/                 CircularBuffer · FIFO · RollingAverage · MedianListFilter ·
                           MedianSortFilter · Hysteresis · Crc32
 ```

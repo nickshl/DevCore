@@ -21,6 +21,21 @@
 #include "UiButton.h"
 
 // *****************************************************************************
+// ***   Fill part of the buffer   *********************************************
+// *****************************************************************************
+// Fills cells from..to (both included) of a buffer of n cells. Parts outside
+// the buffer are skipped.
+static inline void FillBuf(color_t* buf, int32_t n, int32_t from, int32_t to, color_t c)
+{
+  // Prevent write in memory before buffer
+  if(from < 0) from = 0;
+  // Prevent buffer overflow
+  if(to >= n) to = n - 1;
+  // Fill the cells
+  for(int32_t i = from; i <= to; i++) buf[i] = c;
+}
+
+// *****************************************************************************
 // *****************************************************************************
 // ***   CheckBox   ************************************************************
 // *****************************************************************************
@@ -237,6 +252,7 @@ void UiButton::SendCallback()
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
+#if defined(USE_UPDATE_TOP_BOTTOM)
 void UiButton::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
 {
   // Draw only if needed
@@ -244,13 +260,10 @@ void UiButton::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x
   {
     // Find start x position
     int32_t start = x_start - start_x;
-    // Prevent write in memory before buffer
-    if(start < 0) start = 0;
-    // Find start x position
+    // Find end x position
     int32_t end = x_end - start_x;
-    // Prevent buffer overflow
-    if(end >= n) end = n - 1;
-    if(end > 0)
+    // Have sense draw only if part of the button is in the buffer (index 0 is in the buffer)
+    if((end >= 0) && (start < n))
     {
       // Color variable
       color_t c1 = (is_pressed || draw_pressed) ? COLOR_BLACK    : COLOR_WHITE;
@@ -266,20 +279,17 @@ void UiButton::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x
       else cb = cb;
 
       // Fill buffer with background color
-      for(int32_t i = start; i <= end; i++) buf[i] = cb;
+      FillBuf(buf, n, start, end, cb);
 
+      // Left and right borders, two columns each, between the top and the
+      // bottom line. Each column is drawn only if it is inside the button and
+      // inside the buffer. Right border is drawn after the left one.
       if((y_start < line) && (line < y_end))
       {
-        if(x_start - start_x >= 0)
-        {
-          buf[start] = c1;
-          buf[start + 1] = c2;
-        }
-        if(x_end - start_x < n)
-        {
-          buf[end - 1] = c3;
-          buf[end] = c4;
-        }
+        FillBuf(buf, n, start, start, c1);
+        if(start + 1 <= end) FillBuf(buf, n, start + 1, start + 1, c2);
+        if(end - 1 >= start) FillBuf(buf, n, end - 1, end - 1, c3);
+        FillBuf(buf, n, end, end, c4);
       }
     }
     // Draw shadow if button is disabled
@@ -287,18 +297,73 @@ void UiButton::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x
     // Draw button text
     string.DrawInBufW(buf, n, line, start_x);
   }
-
-//  box.DrawInBufW(buf, n, line, start_x);
 }
+#endif
 
 // *****************************************************************************
 // ***   Put line in buffer   **************************************************
 // *****************************************************************************
-void UiButton::DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t start_y)
+#if defined(USE_UPDATE_LEFT_RIGHT)
+void UiButton::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y)
 {
-  // TODO
-  string.DrawInBufH(buf, n, row, start_y);
+  // Find start y position
+  int32_t start = y_start - start_y;
+  // Prevent write in memory before buffer
+  if(start < 0) start = 0;
+  // Find end y position
+  int32_t end = y_end - start_y;
+  // Prevent buffer overflow
+  if(end >= n) end = n - 1;
+  // Have sense draw only if part of the button lines is in the buffer
+  if(end >= start)
+  {
+    // Draw button only if needed
+    if((column >= x_start) && (column <= x_end))
+    {
+      // Color variables, the same as in DrawInBufW()
+      color_t c1 = (is_pressed || draw_pressed) ? COLOR_BLACK    : COLOR_WHITE;
+      color_t c2 = (is_pressed || draw_pressed) ? COLOR_DARKGREY : COLOR_GREY;
+      color_t c3 = (is_pressed || draw_pressed) ? COLOR_GREY     : COLOR_DARKGREY;
+      color_t c4 = (is_pressed || draw_pressed) ? COLOR_WHITE    : COLOR_BLACK;
+      color_t cb = (active) ? COLOR_GREY : COLOR_LIGHTGREY;
+
+      // Button lines in the buffer: top line is y_start - start_y, bottom
+      // line is y_end - start_y. FillBuf() skips what is outside the buffer.
+      int32_t top = y_start - start_y;
+      int32_t bottom = y_end - start_y;
+      // Fill the column with background color
+      FillBuf(buf, n, top, bottom, cb);
+      // Line colors, as in DrawInBufW(). There the first matching line wins:
+      // y_start, y_start + 1, y_end - 1, y_end. So they are drawn here in the
+      // opposite order, each one only if it is a line of the button.
+      FillBuf(buf, n, bottom, bottom, c4);
+      if(bottom - 1 >= top) FillBuf(buf, n, bottom - 1, bottom - 1, c3);
+      if(top + 1 <= bottom) FillBuf(buf, n, top + 1, top + 1, c2);
+      FillBuf(buf, n, top, top, c1);
+      // Left and right borders are two columns each. Between the top and the
+      // bottom line they cover the line color. In DrawInBufW() the right
+      // border is drawn after the left one, so it wins in a narrow button.
+      bool is_border = false;
+      color_t cc = cb;
+      if(column == x_start)     {cc = c1; is_border = true;}
+      if(column == x_start + 1) {cc = c2; is_border = true;}
+      if(column == x_end - 1)   {cc = c3; is_border = true;}
+      if(column == x_end)       {cc = c4; is_border = true;}
+      if(is_border) FillBuf(buf, n, top + 1, bottom - 1, cc);
+    }
+    // DrawInBufW() draws the text on the button lines, in any column (text
+    // wider than the button goes past its sides). So the text gets only the
+    // part of the column that is on the button lines, in every column.
+    color_t* text_buf = buf + start;
+    int32_t text_n = end - start + 1;
+    int32_t text_start_y = start_y + start;
+    // Draw shadow if button is disabled
+    if(!active) string_shadow.DrawInBufH(text_buf, text_n, column, text_start_y);
+    // Draw button text
+    string.DrawInBufH(text_buf, text_n, column, text_start_y);
+  }
 }
+#endif
 
 // *****************************************************************************
 // ***   Action   **************************************************************

@@ -117,12 +117,16 @@ class Box : public VisObject
     // *************************************************************************
     // ***   Put line in buffer   **********************************************
     // *************************************************************************
-    virtual void DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t y = 0);
+#if defined(USE_UPDATE_TOP_BOTTOM)
+    virtual void DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x = 0);
+#endif
 
     // *************************************************************************
     // ***   Put line in buffer   **********************************************
     // *************************************************************************
-    virtual void DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t x = 0);
+#if defined(USE_UPDATE_LEFT_RIGHT)
+    virtual void DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y = 0);
+#endif
 
   private:
     // Box color
@@ -160,12 +164,16 @@ class ShadowBox : public VisObject
     // *************************************************************************
     // ***   Put line in buffer   **********************************************
     // *************************************************************************
-    virtual void DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t y = 0);
+#if defined(USE_UPDATE_TOP_BOTTOM)
+    virtual void DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x = 0);
+#endif
 
     // *************************************************************************
     // ***   Put line in buffer   **********************************************
     // *************************************************************************
-    virtual void DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t x = 0);
+#if defined(USE_UPDATE_LEFT_RIGHT)
+    virtual void DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y = 0);
+#endif
 
   private:
 };
@@ -195,12 +203,16 @@ class Line : public VisObject
     // *************************************************************************
     // ***   Put line in buffer   **********************************************
     // *************************************************************************
-    virtual void DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t y = 0);
+#if defined(USE_UPDATE_TOP_BOTTOM)
+    virtual void DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x = 0);
+#endif
 
     // *************************************************************************
     // ***   Put line in buffer   **********************************************
     // *************************************************************************
-    virtual void DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t x = 0);
+#if defined(USE_UPDATE_LEFT_RIGHT)
+    virtual void DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y = 0);
+#endif
 
   private:
     // Line color
@@ -236,12 +248,16 @@ class Circle : public VisObject
     // *************************************************************************
     // ***   Put line in buffer   **********************************************
     // *************************************************************************
-    virtual void DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t y = 0);
+#if defined(USE_UPDATE_TOP_BOTTOM)
+    virtual void DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x = 0);
+#endif
 
     // *************************************************************************
     // ***   Put line in buffer   **********************************************
     // *************************************************************************
-    virtual void DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t x = 0);
+#if defined(USE_UPDATE_LEFT_RIGHT)
+    virtual void DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y = 0);
+#endif
 
   private:
     // Circle color
@@ -257,6 +273,12 @@ class Circle : public VisObject
     // ***   Place line or two dots in buffer   ********************************
     // *************************************************************************
     void UpdateBuffer(color_t* buf, int32_t n, int32_t xl, int32_t xr);
+
+    // *************************************************************************
+    // ***   Put one line of circle in buffer   ********************************
+    // *************************************************************************
+    // * Used by DrawInBufW() and, with x and y swapped, by DrawInBufH()
+    void DrawCircleLine(color_t* buf, int32_t n, int32_t line, int32_t start_x);
 };
 
 // *****************************************************************************
@@ -283,12 +305,16 @@ class Triangle : public VisObject
     // *************************************************************************
     // ***   Put line in buffer   **********************************************
     // *************************************************************************
-    virtual void DrawInBufH(color_t* buf, int32_t n, int32_t row, int32_t y = 0);
+#if defined(USE_UPDATE_TOP_BOTTOM)
+    virtual void DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x = 0);
+#endif
 
     // *************************************************************************
     // ***   Put line in buffer   **********************************************
     // *************************************************************************
-    virtual void DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t x = 0);
+#if defined(USE_UPDATE_LEFT_RIGHT)
+    virtual void DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start_y = 0);
+#endif
 
   private:
     // Struct for store lines
