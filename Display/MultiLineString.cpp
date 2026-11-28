@@ -290,8 +290,11 @@ void MultiLineString::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t 
     int32_t x = x_start - start_x;
     // Calculate font line to figure out spacing
     uint32_t font_line = ((line - y_start - line_height * txt_line) / scale);
+    // Font parameters: read once
+    const uint32_t font_h = font_ptr->GetCharH();
+    const uint32_t bytes_per_char = font_ptr->GetBytesPerChar();
     // Number of bytes need skipped for draw line
-    uint32_t skip_bytes = font_line * GetFontBytePerChar() / GetFontH();
+    uint32_t skip_bytes = font_line * bytes_per_char / font_h;
     // Pointer to string. Will increment for get characters.
     const char* str = str_ptr;
 
@@ -345,34 +348,51 @@ void MultiLineString::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t 
     }
 
     // Spacing rows have no symbol data
-    if(font_line < GetFontH())
+    if(font_line < font_h)
     {
-      // While we have symbols
-      while((*str != '\0') && (*str != '\n'))
+      // Font parameters and color: read once, not for every pixel
+      const uint32_t font_w = font_ptr->GetCharW();
+      const uint32_t bytes_per_line = bytes_per_char / font_h;
+      const uint32_t symbol_scale = scale;
+      const int32_t symbol_w = font_w * symbol_scale;
+      const color_t txt = txt_color;
+      // While we have symbols and they are in the buffer
+      while((*str != '\0') && (*str != '\n') && (x < n))
       {
-        uint32_t b = 0;
-        uint32_t w = 0;
-        // Get pointer to character data
-        const uint8_t* char_ptr = font_ptr->GetCharGataPtr(*str);
-        // Get all symbol line
-        for(uint32_t i = 0; i < GetFontBytePerChar() / GetFontH(); i++)
+        // Symbol is completely before the buffer - skip it
+        if(x + symbol_w <= 0)
         {
-          b |= char_ptr[skip_bytes + i] << (i*8);
+          x += symbol_w;
         }
-        // Output symbol line
-        while(w < GetFontW())
+        else
         {
-          for(uint8_t i = 0u; i < scale; i++)
+          uint32_t b = 0u;
+          // Get pointer to character data
+          const uint8_t* char_ptr = font_ptr->GetCharGataPtr(*str);
+          // Get all symbol line
+          for(uint32_t i = 0u; i < bytes_per_line; i++)
           {
-            // Put color in buffer only if visible (background is already there)
-            if((x >= 0) && (x < n) && ((b&1) == 1))
-            {
-              buf[x] = txt_color;
-            }
-            x++;
+            b |= char_ptr[skip_bytes + i] << (i*8);
           }
-          b >>= 1;
-          w++;
+          // Output symbol line
+          for(uint32_t w = 0u; w < font_w; w++)
+          {
+            // Background is already there, so only set pixels are written
+            if((b & 1u) == 1u)
+            {
+              for(uint32_t i = 0u; i < symbol_scale; i++)
+              {
+                // Put color in buffer only if visible
+                if((x >= 0) && (x < n)) buf[x] = txt;
+                x++;
+              }
+            }
+            else
+            {
+              x += symbol_scale;
+            }
+            b >>= 1;
+          }
         }
         str++;
       }

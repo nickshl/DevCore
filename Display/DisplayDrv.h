@@ -144,12 +144,15 @@ class DisplayDrv : public AppTask
     // *************************************************************************
     // ***   Public: Lock display   ********************************************
     // *************************************************************************
-    inline Result LockDisplay(uint32_t wait_ms = UINT32_MAX) {return frame_mutex.Lock(wait_ms);}
+    // Locks frame and line: display isn't drawn and other tasks can't change
+    // objects and update areas until UnlockDisplay(). wait_ms is applied to
+    // each of two locks.
+    Result LockDisplay(uint32_t wait_ms = UINT32_MAX);
 
     // *************************************************************************
     // ***   Public: Unlock display   ******************************************
     // *************************************************************************
-    inline Result UnlockDisplay(void) {return frame_mutex.Release();}
+    Result UnlockDisplay(void);
 
     // *************************************************************************
     // ***   Public: Lock display line   ***************************************

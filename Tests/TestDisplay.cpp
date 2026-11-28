@@ -314,6 +314,19 @@ int main(int argc, char** argv)
          Animator::GetInstance().steps_done.load(), (unsigned)(RtosTick::GetTimeMs() - t0), (long)ball.GetStartX());
   Check("after the AppTask moved the ball (update areas)", IDisplay::ROTATION_TOP, "task_ball");
 
+  // UpdateDisplay() with nothing invalidated since the last frame must not draw anything
+  {
+    uint32_t before = vd.GetTransfers();
+    DisplayDrv::GetInstance().UpdateDisplay();
+    RtosTick::DelayMs(200u);
+    vd.WaitIdle();
+    uint32_t sent = vd.GetTransfers() - before;
+    checks++;
+    if(sent != 0u) failures++;
+    printf("%s %-78s %u transfers\n", (sent == 0u) ? "ok  " : "FAIL", "UpdateDisplay() without changes draws nothing", (unsigned)sent);
+    fflush(stdout);
+  }
+
   printf("\n%d of %d checks passed\n%s\n", checks - failures, checks, failures ? "FAILED" : "ALL OK");
   fflush(stdout);
   // Tasks run forever: leave without destructors

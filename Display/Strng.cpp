@@ -230,48 +230,60 @@ void String::DrawInBufW(color_t* buf, int32_t n, int32_t line, int32_t start_x)
   // Draw only if needed
   if((line >= y_start) && (line <= y_end) && (str != nullptr) && (font_ptr != nullptr))
   {
+    // Font parameters and colors: read once, not for every pixel
+    const uint32_t font_w = font_ptr->GetCharW();
+    const uint32_t font_h = font_ptr->GetCharH();
+    const uint32_t bytes_per_char = font_ptr->GetBytesPerChar();
+    const uint32_t bytes_per_line = bytes_per_char / font_h;
+    const uint32_t symbol_scale = scale;
+    const int32_t symbol_w = font_w * symbol_scale;
+    const color_t txt = txt_color;
+    const color_t bg = bg_color;
+    const bool transparent = transpatent_bg;
     // Current symbol X position
     int32_t x = x_start - start_x;
     // Number of bytes need skipped for draw line
-    uint32_t skip_bytes = ((line - y_start) / scale) * GetFontBytePerChar() / GetFontH();
+    uint32_t skip_bytes = ((line - y_start) / scale) * bytes_per_char / font_h;
 
-    // While we have symbols
-    while(*str != '\0')
+    // While we have symbols and they are in the buffer
+    while((*str != '\0') && (x < n))
     {
-      uint32_t b = 0;
-      uint32_t w = 0;
-      // Get pointer to character data
-      const uint8_t* char_ptr = font_ptr->GetCharGataPtr(*str);
-      // Get all symbol line
-      for(uint32_t i = 0; i < GetFontBytePerChar() / GetFontH(); i++)
+      // Symbol is completely before the buffer - skip it
+      if(x + symbol_w <= 0)
       {
-        b |= char_ptr[skip_bytes + i] << (i*8);
+        x += symbol_w;
       }
-      // Output symbol line
-      while(w < GetFontW())
+      else
       {
-        for(uint8_t i = 0u; i < scale; i++)
+        uint32_t b = 0u;
+        // Get pointer to character data
+        const uint8_t* char_ptr = font_ptr->GetCharGataPtr(*str);
+        // Get all symbol line
+        for(uint32_t i = 0u; i < bytes_per_line; i++)
         {
-          // Put color in buffer only if visible
-          if((x >= 0) && (x < n))
+          b |= char_ptr[skip_bytes + i] << (i*8);
+        }
+        // Output symbol line
+        for(uint32_t w = 0u; w < font_w; w++)
+        {
+          bool is_set = ((b & 1u) == 1u);
+          // Transparent background pixels aren't written
+          if(is_set || (transparent == false))
           {
-            if((b&1) == 1)
+            color_t color = is_set ? txt : bg;
+            for(uint32_t i = 0u; i < symbol_scale; i++)
             {
-              buf[x] = txt_color;
-            }
-            else if(transpatent_bg == false)
-            {
-              buf[x] = bg_color;
-            }
-            else
-            {
-              // Empty statement
+              // Put color in buffer only if visible
+              if((x >= 0) && (x < n)) buf[x] = color;
+              x++;
             }
           }
-          x++;
+          else
+          {
+            x += symbol_scale;
+          }
+          b >>= 1;
         }
-        b >>= 1;
-        w++;
       }
       str++;
     }

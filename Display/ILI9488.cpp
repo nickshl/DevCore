@@ -243,17 +243,35 @@ Result ILI9488::Init(void)
 // *****************************************************************************
 Result ILI9488::PrepareData(uint32_t* data, uint32_t n)
 {
-  // Change pointer to uint8_t
-  uint8_t* dt = (uint8_t*)data;
-  // Index for packed data
-  uint32_t idx = 0;
-  // Do packing 32 bit -> 24 bit
-  for(uint32_t i = 0u; i < n*4; i++)
+  // Source and destination pointers. Packed data is written over source
+  // data, but never ahead of it.
+  const uint32_t* src = data;
+  uint32_t* dst = data;
+  // Pack 4 pixels(4 words) to 3 words: three lower bytes of each pixel are
+  // sent, the highest byte is dropped
+  for(uint32_t i = 0u; i < n / 4u; i++)
   {
-    // Create 24-bit RGB values from 32 bit
-    dt[idx++] = dt[i++];
-    dt[idx++] = dt[i++];
-    dt[idx++] = dt[i++];
+    // Read all 4 pixels before write: packed data overwrites them
+    uint32_t p0 = src[0u];
+    uint32_t p1 = src[1u];
+    uint32_t p2 = src[2u];
+    uint32_t p3 = src[3u];
+    dst[0u] = (p0 & 0x00FFFFFFu) | (p1 << 24u);
+    dst[1u] = ((p1 >> 8u) & 0x0000FFFFu) | (p2 << 16u);
+    dst[2u] = ((p2 >> 16u) & 0x000000FFu) | (p3 << 8u);
+    src += 4u;
+    dst += 3u;
+  }
+  // Pack remaining pixels byte by byte
+  const uint8_t* src_byte = (const uint8_t*)src;
+  uint8_t* dst_byte = (uint8_t*)dst;
+  for(uint32_t i = 0u; i < n % 4u; i++)
+  {
+    dst_byte[0u] = src_byte[0u];
+    dst_byte[1u] = src_byte[1u];
+    dst_byte[2u] = src_byte[2u];
+    src_byte += 4u;
+    dst_byte += 3u;
   }
   // Always Ok
   return Result::RESULT_OK;

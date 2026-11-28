@@ -31,7 +31,8 @@ Written by Nicolai Shlapunov (Devtronic). Licensed under the BSD-3-Clause licens
 7. [Utilities](#utilities)
 8. [Appendix: Configuration Reference](#appendix-configuration-reference)
 9. [Appendix: Repository Layout](#appendix-repository-layout)
-10. [License & Supporting DevCore](#license--supporting-devcore)
+10. [Things to Consider](#things-to-consider)
+11. [License & Supporting DevCore](#license--supporting-devcore)
 
 ---
 
@@ -482,7 +483,7 @@ disp.UnlockDisplay();
 disp.UpdateDisplay();               // signal the render loop to redraw
 
 // Partial redraw (effective only with UPDATE_AREA_ENABLED;
-// without the define it compiles but returns ERR_BAD_PARAMETER):
+// without the define it does nothing and the whole screen is redrawn):
 disp.InvalidateArea(x0, y0, x1, y1);
 disp.InvalidateDisplay();           // = InvalidateArea(whole screen)
 
@@ -494,7 +495,7 @@ if (disp.GetTouchXY(tx, ty)) { /* currently touched at tx,ty */ }
 disp.TouchCalibrate();              // interactive resistive-touch calibration
 ```
 
-`DisplayDrv` renders into a double line-buffer one scan line at a time, streaming each finished line over DMA while composing the next — which is exactly why custom visual objects must follow the drawing contract below. Its loop wakes either when `UpdateDisplay()` signals it **or on a 50 ms timeout**, so the touchscreen is polled about 20 times a second even when nothing is being redrawn. `LockDisplay()` takes a recursive mutex, so nested lock/unlock pairs are safe.
+`DisplayDrv` renders into a double line-buffer one scan line at a time, streaming each finished line over DMA while composing the next — which is exactly why custom visual objects must follow the drawing contract below. Its loop wakes either when `UpdateDisplay()` signals it **or on a 50 ms timeout**, so the touchscreen is polled about 20 times a second even when nothing is being redrawn. `DisplayDrv` uses two recursive mutexes. The render loop holds the frame mutex for the whole frame and takes the line mutex only while it composes each line, so other tasks can change objects between lines. `LockDisplay()` takes both: until `UnlockDisplay()` nothing is drawn and no other task can change objects or update areas, so a group of changes always appears in one frame. Both are recursive, so nested lock/unlock pairs are safe, and objects can still be changed by the task that holds the lock.
 
 The update mode is the scan direction. `UPDATE_TOP_BOTTOM` draws horizontal screen lines top to bottom with each object's `DrawInBufW`; `UPDATE_LEFT_RIGHT` draws vertical screen columns with each object's `DrawInBufH`, which it implements by rotating the panel 90° (it applies `rotation - 1` to the controller, so the panel's first line is the rightmost screen column). The visible effect is the same image — the difference is the order pixels reach the panel, which matters for tearing on some displays and for the line-buffer sizing noted above (in `UPDATE_LEFT_RIGHT` a "line" is as long as the display is *tall*), and that some objects are cheaper to draw by column (see [Writing a Custom Visual Object](#writing-a-custom-visual-object)).
 
@@ -575,7 +576,7 @@ This is the single most important section for extending the display system. A `V
 
 `DisplayDrv::Loop()` renders the screen one scan line at a time into a double line buffer. For each line it:
 
-1. fills the buffer with the background colour;
+1. fills the part of the buffer the line uses with the background colour;
 2. calls `list.DrawInBufW(buf, n, line, start_x)` (or `list.DrawInBufH(buf, n, column, start_y)` in `UPDATE_LEFT_RIGHT` mode);
 3. the list iterates every object in z-order (lowest first) and calls the same method on each, so higher-z objects paint over lower-z ones;
 4. runs `PrepareData()` if the driver needs it, then DMA-streams the line while composing the next in the other buffer half.
@@ -671,6 +672,7 @@ void MyObject::DrawInBufH(color_t* buf, int32_t n, int32_t column, int32_t start
 - **`DrawInBufH` must draw the same picture as `DrawInBufW`**, one column at a time. An empty `DrawInBufH` makes the object invisible in `UPDATE_LEFT_RIGHT` mode. If you only use `UPDATE_TOP_BOTTOM`, don't write an empty one — leave `USE_UPDATE_LEFT_RIGHT` undefined and the method isn't declared at all.
 - **Why the column mode exists.** For some objects horizontal scanning is pathologically inefficient — an oscilloscope trace, for instance, where `DrawInBufW` would scan the whole data set every line, but `DrawInBufH` can use the column index directly to fetch the single Y value for that X.
 - **Never block or call RTOS primitives** inside these methods — they run inside `DisplayDrv::Loop()` while the line mutex is held.
+- **Keep them fast.** They are called for every line of every update area, while the SPI sends the previous line: a full ILI9488 line (320 pixels, 18-bit) takes 128 µs at 60 MHz, and composing the next one should fit in that time. Return as soon as the line isn't yours, read virtual getters (font size, etc.) and member colours once into locals rather than per pixel, skip what lies before the buffer and stop as soon as `x >= n`. `String` and `MultiLineString` follow this pattern.
 
 ---
 
@@ -1064,7 +1066,7 @@ When everything works, ctest ends with `100% tests passed, 0 tests failed out of
 
 `TestDraw` also runs one part at a time, and `VERBOSE=1` in the environment prints details of a mismatch: `build/TestDraw16 hv_box`. With an unknown part name it lists the parts. A failed part prints a line such as `Box ... H 204400 columns 27974 wrong ...` and `first mismatch: Box 1x1 fill 0 border 1`, the object to look at first.
 
-`TestDisplay` prints one line per check: `ok` or `FAIL`, what was drawn, how many pixels differ from the reference and where the first one is, and the PNG file of that frame. The files in `build/png/<both|multi|tb|lr>/` are named by update mode (`tb` or `lr`) and rotation: `*_full` is a full frame, `*_areas` the same frame after changes redrawn through update areas only, `*_scroll` after `UiScroll::SetTotal()` and `SetBar()`; `label` and `task_ball` are the last checks. The display is filled with a colour of its own before each full frame, so anything a frame didn't draw shows in the PNG, and the line reports it as "not drawn".
+`TestDisplay` prints one line per check: `ok` or `FAIL`, what was drawn, how many pixels differ from the reference and where the first one is, and the PNG file of that frame. The files in `build/png/<both|multi|tb|lr>/` are named by update mode (`tb` or `lr`) and rotation: `*_full` is a full frame, `*_areas` the same frame after changes redrawn through update areas only, `*_scroll` after `UiScroll::SetTotal()` and `SetBar()`; `label` and `task_ball` are the last pictures. The last check calls `UpdateDisplay()` with nothing invalidated and expects no transfer to the display. The display is filled with a colour of its own before each full frame, so anything a frame didn't draw shows in the PNG, and the line reports it as "not drawn".
 
 The tests have their own `DevCfgUsr.h` and `main.h` (in `Tests/cfg/`, copied into the build folder by CMake). Every `.cpp` file in `Tests/` is compiled only when `DEVCORE_TESTS` is defined, and every file in `StdRtosWrapper/` only with `STD_RTOS_WRAPPER` (and `FreeRtosWrapper/` only with `FREERTOS_WRAPPER`), so a firmware project that compiles every source file under DevCore is not affected by them.
 
@@ -1154,7 +1156,7 @@ All settings live in your `DevCfgUsr.h`. Defaults shown are what `DevCfg.h` appl
 | `Break()` | no-op if undefined | Fatal-error hook DevCore calls on an unrecoverable condition. Define in your config (e.g. `asm volatile("bkpt #0")` on ARM, or an assert/reset). `DevCfg.h` makes it a no-op if you leave it undefined |
 | `DISPLAY_MAX_BUF_LEN` | 320 | Pixels in each of the two display line buffers. Set to the longest scan line: normally the screen width, but because `UPDATE_LEFT_RIGHT` rotates the panel it must cover `max(width, height)`. For ILI9488 with `COLOR_16BIT`, multiply by 3/2 (the in-place 18-bit expansion). `InitTask` traps at start-up if it's too small |
 | `COLOR_24BIT` / `COLOR_16BIT` / `COLOR_3BIT` | `COLOR_16BIT` | Compile-time `color_t` type used by the whole framework |
-| `UPDATE_AREA_ENABLED` | off | Redraw only invalidated regions instead of the full screen. Without it, `InvalidateArea` returns `ERR_BAD_PARAMETER` |
+| `UPDATE_AREA_ENABLED` | off | Redraw only invalidated regions instead of the full screen. With one area, `UpdateDisplay()` draws only if something was invalidated since the last frame. Without it, `InvalidateArea` does nothing and every `UpdateDisplay()` redraws the whole screen |
 | `MULTIPLE_UPDATE_AREAS N` | off | Track up to N independent dirty rectangles (defining it implies `UPDATE_AREA_ENABLED`; the example in `DevCfg.h` uses 32) |
 | `DISPLAY_DEBUG_INFO` | off | Overlay an FPS counter (or the touch coordinates while touched). It measures from the start of one `DisplayDrv` loop to the end of its frame, so it includes the wait for `UpdateDisplay()`, and with update areas it times only the area drawn |
 | `DISPLAY_DEBUG_INFO_X` / `DISPLAY_DEBUG_INFO_Y` | 0 / 0 | Screen position of the top left corner of the FPS text |
@@ -1211,6 +1213,15 @@ DevCore/
 └── Math/                 CircularBuffer · FIFO · RollingAverage · MedianListFilter ·
                           MedianSortFilter · Hysteresis · Crc32
 ```
+
+---
+
+## Things to Consider
+
+Ideas that aren't implemented yet:
+
+- **Skip objects in `VisList` before the virtual call.** Now `VisList::DrawInBufW`/`DrawInBufH` call every object's draw method for every line, and the object checks whether the line is its own. A rejected call costs about 30–40 cycles (virtual call plus register save/restore), so a screen with 100 objects spends about 30 µs per line only on rejections. `VisList` could compare the line and the buffer's column range with the object's bounds itself and call only objects that cross them; an object outside the update area wouldn't be called at all. The obstacle is `Line`: its `x_start`/`x_end`/`y_start`/`y_end` are its two endpoints (used for the Bresenham direction), so the start can be greater than the end. Either `VisList` uses min/max for every object, or `Line` keeps its endpoints in its own members and stores the normalized box like every other object.
+- **`DrawInBufH` of `String` and `MultiLineString`** haven't got the optimizations of their `DrawInBufW` (font parameters read once, glyphs outside the buffer skipped).
 
 ---
 

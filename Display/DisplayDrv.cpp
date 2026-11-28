@@ -140,9 +140,9 @@ Result DisplayDrv::Loop()
   // even if display is not updated
   if(screen_update.Take(50U) == Result::RESULT_OK)
   {
-    // Set window for all screen and pointer to first pixel
-    //if(is_dirty && (LockDisplay() == Result::RESULT_OK))
-    if(LockDisplay() == Result::RESULT_OK)
+    // Lock frame only: line mutex is taken for each line, so other tasks can
+    // change objects between lines
+    if(frame_mutex.Lock() == Result::RESULT_OK)
     {
 #if defined(UPDATE_AREA_ENABLED) && defined(MULTIPLE_UPDATE_AREAS)
       // Get current number of update areas
@@ -158,6 +158,8 @@ Result DisplayDrv::Loop()
   #if defined(MULTIPLE_UPDATE_AREAS)
         areas.Pop(area);
   #else
+        // Draw only if area was invalidated since last draw
+        bool is_area_dirty = is_dirty;
         // Clear flag to allow invalidate smaller area
         is_dirty = false;
   #endif
@@ -178,78 +180,84 @@ Result DisplayDrv::Loop()
         // Give semaphore after changes
         line_mutex.Release();
 
-        // Set flag if data need preparation - call virtual function once per frame
-        bool is_data_need_preparation = display->IsDataNeedPreparation();
-        // Set address window for all screen
-        display->SetAddrWindow(start_x, start_y, end_x, end_y);
-        // Find number of pixels for given area
-        uint16_t pixels_cnt = end_x - start_x + 1u;
-        // For each line/row
-        for(int32_t i = start_y; i <= end_y; i++)
+#if defined(UPDATE_AREA_ENABLED) && !defined(MULTIPLE_UPDATE_AREAS)
+        // Area wasn't invalidated since last draw - nothing to draw
+        if(is_area_dirty)
+#endif
         {
-          // Find current line in buffer
-          scr_line_idx = i % 2;
-          // Clear half of buffer
-          for(uint32_t i = 0u; i < DISPLAY_MAX_BUF_LEN; i++) scr_buf[scr_line_idx][i] = bkg_color;
-          // Take semaphore before draw line
-          line_mutex.Lock();
-          // Draw list to buf. In Left to Right mode line i of the rotated
-          // display is screen column (width - 1 - i), and pixels of the
-          // line go from top to bottom of the screen (see InvalidateArea()).
+          // Set flag if data need preparation - call virtual function once per frame
+          bool is_data_need_preparation = display->IsDataNeedPreparation();
+          // Set address window for all screen
+          display->SetAddrWindow(start_x, start_y, end_x, end_y);
+          // Find number of pixels for given area
+          uint16_t pixels_cnt = end_x - start_x + 1u;
+          // For each line/row
+          for(int32_t i = start_y; i <= end_y; i++)
+          {
+            // Find current line in buffer
+            scr_line_idx = i % 2;
+            // Clear part of buffer used by the line
+            for(uint32_t i = 0u; i < pixels_cnt; i++) scr_buf[scr_line_idx][i] = bkg_color;
+            // Take semaphore before draw line
+            line_mutex.Lock();
+            // Draw list to buf. In Left to Right mode line i of the rotated
+            // display is screen column (width - 1 - i), and pixels of the
+            // line go from top to bottom of the screen (see InvalidateArea()).
 #if defined(USE_UPDATE_TOP_BOTTOM) && defined(USE_UPDATE_LEFT_RIGHT)
-          if(IsLeftRight()) list.DrawInBufH(scr_buf[scr_line_idx], pixels_cnt, (width - 1) - i, start_x);
-          else              list.DrawInBufW(scr_buf[scr_line_idx], pixels_cnt, i, start_x);
+            if(IsLeftRight()) list.DrawInBufH(scr_buf[scr_line_idx], pixels_cnt, (width - 1) - i, start_x);
+            else              list.DrawInBufW(scr_buf[scr_line_idx], pixels_cnt, i, start_x);
 #elif defined(USE_UPDATE_LEFT_RIGHT)
-          list.DrawInBufH(scr_buf[scr_line_idx], pixels_cnt, (width - 1) - i, start_x);
+            list.DrawInBufH(scr_buf[scr_line_idx], pixels_cnt, (width - 1) - i, start_x);
 #else
-          list.DrawInBufW(scr_buf[scr_line_idx], pixels_cnt, i, start_x);
+            list.DrawInBufW(scr_buf[scr_line_idx], pixels_cnt, i, start_x);
 #endif
-          // Give semaphore after changes
-          line_mutex.Release();
+            // Give semaphore after changes
+            line_mutex.Release();
 #if defined(DISPLAY_DEBUG_AREA) // Show display area as needed. Allow to debug unnecessary display updates.
-          // Sequential colors will help to see updated area.
-          static color_t colors[] = {COLOR_WHITE, COLOR_RED, COLOR_GREEN, COLOR_BLUE, COLOR_YELLOW, COLOR_CYAN, COLOR_MAGENTA};
-          static uint32_t cidx = 0;
-          // Change color only at first line
-          if(i == start_y)
-          {
-            cidx++;
-            if(cidx >= NumberOf(colors)) cidx = 0u;
-          }
-
-          if((i == start_y) || (i == end_y))
-          {
-            for(uint32_t i = 0; i < pixels_cnt; i++)
+            // Sequential colors will help to see updated area.
+            static color_t colors[] = {COLOR_WHITE, COLOR_RED, COLOR_GREEN, COLOR_BLUE, COLOR_YELLOW, COLOR_CYAN, COLOR_MAGENTA};
+            static uint32_t cidx = 0;
+            // Change color only at first line
+            if(i == start_y)
             {
-              scr_buf[scr_line_idx][i] = colors[cidx];
+              cidx++;
+              if(cidx >= NumberOf(colors)) cidx = 0u;
             }
-          }
-          else
-          {
-            scr_buf[scr_line_idx][0] = colors[cidx];
-            scr_buf[scr_line_idx][pixels_cnt - 1] = colors[cidx];
-          }
+
+            if((i == start_y) || (i == end_y))
+            {
+              for(uint32_t i = 0; i < pixels_cnt; i++)
+              {
+                scr_buf[scr_line_idx][i] = colors[cidx];
+              }
+            }
+            else
+            {
+              scr_buf[scr_line_idx][0] = colors[cidx];
+              scr_buf[scr_line_idx][pixels_cnt - 1] = colors[cidx];
+            }
 #endif
-          // Check display bits per color
-          if(is_data_need_preparation)
-          {
-            display->PrepareData(scr_buf[scr_line_idx], pixels_cnt);
+            // Check display bits per color
+            if(is_data_need_preparation)
+            {
+              display->PrepareData(scr_buf[scr_line_idx], pixels_cnt);
+            }
+            // Wait until previous transfer complete
+            while(display->IsTransferComplete() == false) RtosTick::Yield();
+            // Write stream to LCD
+            display->WriteDataStream((uint8_t*)scr_buf[scr_line_idx], display->GetPixelDataCnt(pixels_cnt));
+            // DO NOT TRY "OPTIMIZE" CODE !!!
+            // Two "while" cycles used for generate next line when previous line
+            // transfer via SPI to display.
           }
-          // Wait until previous transfer complete
+          // Wait until last transfer complete
           while(display->IsTransferComplete() == false) RtosTick::Yield();
-          // Write stream to LCD
-          display->WriteDataStream((uint8_t*)scr_buf[scr_line_idx], display->GetPixelDataCnt(pixels_cnt));
-          // DO NOT TRY "OPTIMIZE" CODE !!!
-          // Two "while" cycles used for generate next line when previous line
-          // transfer via SPI to display.
+          // Pull up CS
+          display->StopTransfer();
         }
-        // Wait until last transfer complete
-        while(display->IsTransferComplete() == false) RtosTick::Yield();
-        // Pull up CS
-        display->StopTransfer();
       }
       // Give semaphore after draw frame
-      UnlockDisplay();
+      frame_mutex.Release();
 #if defined(DISPLAY_DEBUG_INFO)
       // Calculate FPS in format XX.X
       fps_x10 = (1000 * 10) / (RtosTick::GetTimeMs() - time_ms);
@@ -342,6 +350,37 @@ Result DisplayDrv::SetDisplayDrv(IDisplay& in_display)
     // Set result
     result = Result::RESULT_OK;
   }
+  // Return result
+  return result;
+}
+
+// *****************************************************************************
+// ***   Public: Lock display   ************************************************
+// *****************************************************************************
+Result DisplayDrv::LockDisplay(uint32_t wait_ms)
+{
+  // Lock frame: Loop() doesn't draw
+  Result result = frame_mutex.Lock(wait_ms);
+  // If frame locked
+  if(result.IsGood())
+  {
+    // Lock line: other tasks don't change objects and update areas
+    result = line_mutex.Lock(wait_ms);
+    // If line isn't locked - unlock frame
+    if(result.IsBad()) frame_mutex.Release();
+  }
+  // Return result
+  return result;
+}
+
+// *****************************************************************************
+// ***   Public: Unlock display   **********************************************
+// *****************************************************************************
+Result DisplayDrv::UnlockDisplay(void)
+{
+  // Unlock in reverse order
+  Result result = line_mutex.Release();
+  result |= frame_mutex.Release();
   // Return result
   return result;
 }
