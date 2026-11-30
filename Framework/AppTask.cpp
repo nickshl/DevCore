@@ -19,6 +19,7 @@
 // ***   Includes   ************************************************************
 // *****************************************************************************
 #include "AppTask.h"
+#include "WatchdogTask.h"
 #include "DevCfgRtos.h"
 
 // *****************************************************************************
@@ -26,6 +27,11 @@
 // *****************************************************************************
 static RtosMutex startup_mutex;
 static uint32_t startup_cnt = 0u;
+
+#if defined(WATCHDOG_STRICT)
+// Watchdog task for reports
+WatchdogTask& AppTask::watchdog = WatchdogTask::GetInstance();
+#endif
 
 // *****************************************************************************
 // ***   Callback function   ***************************************************
@@ -188,7 +194,7 @@ Result AppTask::IntLoop()
     // Buffer for control message
     CtrlQueueMsg ctrl_msg;
     // Read on the control queue
-    result = ctrl_queue.Receive(&ctrl_msg,  timer.IsActive() ? timer.GetTimerPeriod() * 2u : UINT32_MAX);
+    result = ctrl_queue.Receive(&ctrl_msg, ctrl_wait_ms);
     // If successful
     if(result.IsGood())
     {
@@ -196,7 +202,14 @@ Result AppTask::IntLoop()
       switch(ctrl_msg.type)
       {
         case CTRL_TIMER_MSG:
-          result = TimerExpired((uint32_t)(uintptr_t)ctrl_msg.ptr); // Call timer and pass time passed since last call
+          // Clear flag before the call: a timer tick during TimerExpired() can send the next timer message
+          timer_msg_pending = false;
+#if defined(WATCHDOG_STRICT)
+          // Report to watchdog: timer messages arrive only while timer runs
+          watchdog.Report(*this, timer.GetTimerPeriod() * WATCHDOG_TIMER_PERIODS);
+#endif
+          // Call timer and pass number of skipped ticks
+          result = TimerExpired((uint32_t)(uintptr_t)ctrl_msg.ptr);
           break;
 
         case CTRL_CALLBACK_MSG:
@@ -271,7 +284,13 @@ void AppTask::TaskFunctionCallback(void* ptr)
     if(result.IsGood())
     {
       // Decrement counter after call Setup()
-      ChangeCnt(false);
+      uint32_t cnt = ChangeCnt(false);
+#if defined(WATCHDOG_STRICT)
+      // Last task finished Setup() - start watchdog
+      if(cnt == 0u) watchdog.Start();
+#else
+      (void)cnt; // Used only by strict watchdog
+#endif
       // Pause while other tasks run Setup() before executing any Loop()
       while(GetStartupCnt() != 0u) RtosTick::DelayTicks(1u);
 
@@ -287,6 +306,8 @@ void AppTask::TaskFunctionCallback(void* ptr)
         if(app_task.timer.GetTimerPeriod() != 0u)
         {
           result = app_task.timer.Start();
+          // Timer message has to arrive at least every two timer periods
+          app_task.ctrl_wait_ms = app_task.timer.GetTimerPeriod() * 2u;
         }
         // Check result
         if(result.IsGood())
@@ -326,22 +347,44 @@ void AppTask::TimerCallback(void* ptr)
     // Get reference to the task object
     AppTask& task = *((AppTask*)ptr);
 
-    // Create control timer message
-    CtrlQueueMsg timer_msg;
-    timer_msg.type = CTRL_TIMER_MSG;
-    timer_msg.ptr = (void*)(uintptr_t)task.timer_skip_cnt; // Save timer skip counter as pointer
-
-    // Send message to the control queue
-    result = task.SendControlMessage(timer_msg, task.timer_priority);
-
-    // Check result and if it good clear time variable
-    if(result.IsGood())
+    // Send timer message only if previous one is already processed
+    if(task.timer_msg_pending == false)
     {
-      task.timer_skip_cnt = 0u; // Clear skip counter after successful send
+      // Set flag before send: task can receive message only after it is sent,
+      // so it can't clear the flag before it is set
+      task.timer_msg_pending = true;
+
+      // Create control timer message
+      CtrlQueueMsg timer_msg;
+      timer_msg.type = CTRL_TIMER_MSG;
+      timer_msg.ptr = (void*)(uintptr_t)task.timer_skip_cnt; // Save timer skip counter as pointer
+
+      // Send message to the control queue
+      result = task.SendControlMessage(timer_msg, task.timer_priority);
+
+      // Check result and if it good clear skip counter
+      if(result.IsGood())
+      {
+        task.timer_skip_cnt = 0u; // Clear skip counter after successful send
+      }
+      else
+      {
+#if defined(APPTASK_TIMER_STRICT)
+        // Control queue is full - fatal error
+        Break();
+#endif
+        task.timer_msg_pending = false; // Message isn't in the queue
+        task.timer_skip_cnt++; // Increment timer skip counter
+      }
     }
     else
     {
-      task.timer_skip_cnt++; // Increment timer skip counter
+#if defined(APPTASK_TIMER_STRICT)
+      // Task didn't process previous tick within one period - fatal error
+      Break();
+#endif
+      // Timer message is still in the queue - just count skipped tick
+      task.timer_skip_cnt++;
     }
   }
   else
@@ -349,6 +392,48 @@ void AppTask::TimerCallback(void* ptr)
     // Should never happen, but if it does - set error
     Break();
   }
+}
+
+// *****************************************************************************
+// ***   StartTimer function   *************************************************
+// *****************************************************************************
+Result AppTask::StartTimer()
+{
+  Result result = Result::ERR_CANNOT_EXECUTE;
+
+  // Only task itself can start its timer
+  if(GetCurrent() == this)
+  {
+    result = timer.Start();
+    // Timer message has to arrive at least every two timer periods
+    ctrl_wait_ms = timer.GetTimerPeriod() * 2u;
+  }
+
+  // Return result
+  return result;
+}
+
+// *****************************************************************************
+// ***   StopTimer function   **************************************************
+// *****************************************************************************
+Result AppTask::StopTimer()
+{
+  Result result = Result::ERR_CANNOT_EXECUTE;
+
+  // Only task itself can stop its timer
+  if(GetCurrent() == this)
+  {
+    result = timer.Stop();
+    // Task without timer can wait for a message forever
+    ctrl_wait_ms = UINT32_MAX;
+#if defined(WATCHDOG_STRICT)
+    // Not monitored until next timer message
+    watchdog.Remove(*this);
+#endif
+  }
+
+  // Return result
+  return result;
 }
 
 // *****************************************************************************
@@ -374,7 +459,7 @@ Result AppTask::SendControlMessage(const CtrlQueueMsg& ctrl_msg, bool is_priorit
 // *****************************************************************************
 // ***   Change counter   ******************************************************
 // *****************************************************************************
-void AppTask::ChangeCnt(bool is_up)
+uint32_t AppTask::ChangeCnt(bool is_up)
 {
   // Take semaphore before change counter
   startup_mutex.Lock();
@@ -389,8 +474,12 @@ void AppTask::ChangeCnt(bool is_up)
     // Decrement counter
     startup_cnt--;
   }
+  // Read counter under the mutex: other tasks change it
+  uint32_t cnt = startup_cnt;
   // Give semaphore after changes
   startup_mutex.Release();
+  // Return new value
+  return cnt;
 }
 
 // *****************************************************************************

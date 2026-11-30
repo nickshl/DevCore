@@ -132,6 +132,13 @@ class RtosTimer
     // *************************************************************************
     inline uint32_t GetTimerPeriod(void) const {return timer_period_ms;}
 
+    // *************************************************************************
+    // ***   Public: SetCallback   *********************************************
+    // *************************************************************************
+    // Changes the callback function. Call it from the timer callback or while
+    // the timer isn't active: the timer task reads it when the timer expires.
+    inline void SetCallback(Callback& clbk) {callback = &clbk;}
+
   private:
     // Timer handle
     TimerHandle_t timer = nullptr;

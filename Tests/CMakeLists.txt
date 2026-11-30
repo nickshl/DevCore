@@ -37,6 +37,7 @@ file(GLOB DEVCORE_FONTS "${DEVCORE_DIR}/Display/Fonts/*.cpp")
 file(GLOB DEVCORE_RTOS "${DEVCORE_DIR}/StdRtosWrapper/*.cpp")
 set(DEVCORE_SOURCES
   ${DEVCORE_DIR}/Framework/AppTask.cpp
+  ${DEVCORE_DIR}/Framework/WatchdogTask.cpp
   ${DEVCORE_DIR}/Display/DisplayDrv.cpp
   ${DEVCORE_DIR}/Display/VisObject.cpp
   ${DEVCORE_DIR}/Display/VisList.cpp
@@ -69,6 +70,9 @@ devcore_library(devcore_16      COLOR_16BIT)
 devcore_library(devcore_16multi COLOR_16BIT MULTIPLE_UPDATE_AREAS=32)
 devcore_library(devcore_16tb    COLOR_16BIT USE_UPDATE_TOP_BOTTOM)
 devcore_library(devcore_16lr    COLOR_16BIT USE_UPDATE_LEFT_RIGHT)
+devcore_library(devcore_tmr     COLOR_24BIT APPTASK_TIMER_STRICT)
+devcore_library(devcore_wdt     COLOR_24BIT WATCHDOG_STRICT)
+devcore_library(devcore_wdt_rlx COLOR_24BIT WATCHDOG_RELAXED)
 
 # ******************************************************************************
 # Test program: name, source, library
@@ -104,6 +108,22 @@ add_test(NAME DisplayMulti COMMAND TestDisplayMulti ${CMAKE_CURRENT_BINARY_DIR}/
 add_test(NAME DisplayTB    COMMAND TestDisplayTB    ${CMAKE_CURRENT_BINARY_DIR}/png/tb)
 add_test(NAME DisplayLR    COMMAND TestDisplayLR    ${CMAKE_CURRENT_BINARY_DIR}/png/lr)
 
+# AppTask timer: ticks during a long operation don't fill the control queue
+devcore_test(TestAppTask TestAppTask.cpp devcore_24)
+add_test(NAME AppTask COMMAND TestAppTask)
+# Strict timer: a skipped tick has to call Break() from AppTask.cpp
+devcore_test(TestAppTaskStrict TestAppTask.cpp devcore_tmr)
+add_test(NAME AppTaskStrict COMMAND TestAppTaskStrict)
+set_tests_properties(AppTaskStrict PROPERTIES PASS_REGULAR_EXPRESSION "Break\\(\\) at [^\n]*AppTask\\.cpp")
+
+# WatchdogTask: strict (also with a blocked and with a silent task) and relaxed
+devcore_test(TestWatchdog        TestWatchdog.cpp devcore_wdt)
+devcore_test(TestWatchdogRelaxed TestWatchdog.cpp devcore_wdt_rlx)
+add_test(NAME Watchdog        COMMAND TestWatchdog)
+add_test(NAME WatchdogSlow    COMMAND TestWatchdog slow)
+add_test(NAME WatchdogLoop    COMMAND TestWatchdog loop)
+add_test(NAME WatchdogRelaxed COMMAND TestWatchdogRelaxed)
+
 # A test that hangs fails
 set_tests_properties(Draw24 Draw16 PROPERTIES TIMEOUT 600)
-set_tests_properties(ModesBoth ModesTB ModesLR DisplayBoth DisplayMulti DisplayTB DisplayLR PROPERTIES TIMEOUT 120)
+set_tests_properties(ModesBoth ModesTB ModesLR DisplayBoth DisplayMulti DisplayTB DisplayLR AppTask Watchdog WatchdogSlow WatchdogLoop WatchdogRelaxed PROPERTIES TIMEOUT 120)

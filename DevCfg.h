@@ -112,6 +112,9 @@
 #if !defined(SOUND_DRV_TASK_STACK_SIZE)
   #define SOUND_DRV_TASK_STACK_SIZE (RTOS_MINIMAL_STACK_SIZE)
 #endif
+#if !defined(WATCHDOG_TASK_STACK_SIZE)
+  #define WATCHDOG_TASK_STACK_SIZE (RTOS_MINIMAL_STACK_SIZE)
+#endif
 
 // *****************************************************************************
 // ***   System tasks priorities   *********************************************
@@ -124,6 +127,37 @@
 #endif
 #if !defined(SOUND_DRV_TASK_PRIORITY)
   #define SOUND_DRV_TASK_PRIORITY (RTOS_IDLE_TASK_PRIORITY + 2u)
+#endif
+// Highest priority below the timer task: refresh isn't delayed by busy tasks,
+// so the watchdog timeout can be short
+#if !defined(WATCHDOG_TASK_PRIORITY)
+  #define WATCHDOG_TASK_PRIORITY (RTOS_MAX_PRIORITIES - 2u)
+#endif
+
+// *****************************************************************************
+// ***   Watchdog   ************************************************************
+// *****************************************************************************
+// WATCHDOG_STRICT: every task that reported is monitored. WATCHDOG_RELAXED:
+// refreshed from a timer callback, only a crash causes reset. See WatchdogTask.
+#if defined(WATCHDOG_STRICT) && defined(WATCHDOG_RELAXED)
+  #error "Define WATCHDOG_STRICT or WATCHDOG_RELAXED, not both"
+#endif
+// Watchdog check(strict) or refresh(relaxed) period. The hardware watchdog
+// timeout has to be well above it.
+#if !defined(WATCHDOG_TASK_PERIOD_MS)
+  #define WATCHDOG_TASK_PERIOD_MS (100u)
+#endif
+// Strict: a timer task has to report within this number of its timer periods.
+// Has to be above 2: a task waits for a timer message up to two periods.
+#if !defined(WATCHDOG_TIMER_PERIODS)
+  #define WATCHDOG_TIMER_PERIODS (4u)
+#endif
+// APPTASK_TIMER_STRICT(no default): a timer task has to process every timer
+// tick before the next one, otherwise Break() is called. See AppTask.
+
+// Max number of monitored tasks
+#if !defined(WATCHDOG_MAX_TASKS)
+  #define WATCHDOG_MAX_TASKS (8u)
 #endif
 
 // *****************************************************************************

@@ -17,7 +17,7 @@ Written by Nicolai Shlapunov (Devtronic). Licensed under the BSD-3-Clause licens
 
 1. [Architecture at a Glance](#architecture-at-a-glance)
 2. [Getting Started](#getting-started)
-3. [The Application Framework](#the-application-framework) — `AppTask`, `Result`
+3. [The Application Framework](#the-application-framework) — `AppTask`, `Result`, `WatchdogTask`
 4. [Building Interactive Applications](#building-interactive-applications)
    - [Display System](#display-system)
    - [Writing a Custom Visual Object](#writing-a-custom-visual-object)
@@ -120,7 +120,7 @@ Copy `DevCfgUsrExample.h` into your project, rename it to **`DevCfgUsr.h`** on y
 
 `USE_UPDATE_TOP_BOTTOM` and `USE_UPDATE_LEFT_RIGHT` choose which display update modes are compiled in; `DevCfg.h` `#error`s if neither is defined. Each mode has its own draw function in every visual object (`DrawInBufW` for top-to-bottom, `DrawInBufH` for left-to-right), and the function of a mode you don't define is not compiled at all — no code, no vtable entry. Define only the mode you use; define both only if you switch between them at run time (see [`SetUpdateMode`](#displaydrv--the-render-task)).
 
-`Break()` is the fatal-error hook — it's defined in your config (not framework source), so a non-ARM target supplies its own form; if you leave it undefined, `DevCfg.h` makes it a no-op.
+`Break()` is the fatal-error hook — it's defined in your config (not framework source), so a non-ARM target supplies its own form; if you leave it undefined, `DevCfg.h` makes it a no-op. For a fail-safe system, define it as your own function, e.g. `#define Break() FatalError(__FILE__, __LINE__)`, which switches outputs off, logs the error and resets or stops. It's called from tasks and from the RTOS timer task (`APPTASK_TIMER_STRICT`), so it must not block; DevCore code continues after `Break()` if it returns, so a fail-safe one shouldn't return. `AppTask::GetCurrent()` inside it tells which task called it, except in the timer task.
 
 `DevCfgUsrExample.h` also defines `APPLICATION_TASK_STACK_SIZE` and `APPLICATION_TASK_PRIORITY`. These are **conventions for your own tasks** — nothing inside DevCore reads them. They exist so your `AppTask` constructors have one obvious place to pull stack/priority numbers from. The full list of defines DevCore itself consumes is in the [Configuration Reference](#appendix-configuration-reference).
 
@@ -281,7 +281,7 @@ How the framework waits depends on whether the task has a timer. **With a timer*
 
 **Loop mode** is for tasks that own their own blocking. `DisplayDrv` is the textbook example: it has no timer and no queue, so the framework calls its `Loop()` repeatedly; inside, `Loop()` blocks on a semaphore and wakes when another task calls `UpdateDisplay()` (or on a 50 ms timeout, to poll the touchscreen). Returning anything other than `RESULT_OK` from `Loop()` ends the task.
 
-**Event-driven mode** delegates blocking to the framework. `IntLoop()` waits on the control queue and calls exactly one hook per wake-up. The `missed_cnt` passed to `TimerExpired()` is how many timer ticks were skipped because the control queue was full when the timer fired; it resets to zero after each successful delivery.
+**Event-driven mode** delegates blocking to the framework. `IntLoop()` waits on the control queue and calls exactly one hook per wake-up. Only one timer message is in the control queue at a time: ticks that fire while it is still waiting (the task is busy with a long operation) are counted instead of queued, so they never take queue slots from task messages and callbacks, and the task doesn't get a burst of `TimerExpired()` calls afterwards. The `missed_cnt` passed to `TimerExpired()` is the number of those skipped ticks (also counting a tick that couldn't be sent because the control queue was full); it resets to zero after each delivery. The waiting message was sent before the ticks it skipped, so after a long operation the first `TimerExpired()` gets 0 and the next one the skipped ticks. With `APPTASK_TIMER_STRICT` a skipped tick is an error instead: a tick that comes while the previous timer message is still in the queue (the task didn't process it within one period), or that can't be sent because the control queue is full, calls `Break()`, and `missed_cnt` is always 0. That's for systems where every period has to be served, such as control loops.
 
 #### Defining an event-driven task
 
@@ -402,7 +402,7 @@ Passing `nullptr` as the function pointer invokes the target's virtual `ProcessC
 
 #### Timer control
 
-For event-driven tasks, the periodic timer can be paused and resumed at runtime — but **only by the task itself**. `StartTimer()`/`StopTimer()` check the calling context and return `ERR_CANNOT_EXECUTE` if another task tries to control the timer; a task may only start/stop its own. `StopTimer()` halts just the periodic `TimerExpired` calls — the task stays alive and keeps servicing queue messages and callbacks, blocking indefinitely until one arrives — and `StartTimer()` resumes the ticks. This is the intended pattern for pausing periodic work during a long operation (e.g. an SD-card transfer that would otherwise outlast the timer watchdog): the task stops its own timer, does the work, restarts it.
+For event-driven tasks, the periodic timer can be paused and resumed at runtime — but **only by the task itself**. `StartTimer()`/`StopTimer()` check the calling context and return `ERR_CANNOT_EXECUTE` if another task tries to control the timer; a task may only start/stop its own. `StopTimer()` halts just the periodic `TimerExpired` calls — the task stays alive and keeps servicing queue messages and callbacks, blocking indefinitely until one arrives — and `StartTimer()` resumes the ticks. Stopping the timer isn't needed for a long operation (e.g. an SD-card transfer): ticks during it are counted in `missed_cnt` and don't fill the control queue. Stop it when the periodic work itself should pause.
 
 ```cpp
 // Called from within the task's own context (Setup, a handler, or Loop):
@@ -412,7 +412,22 @@ StartTimer();   // resume
 
 #### Identifying the running task
 
-`AppTask::GetCurrent()` returns the `AppTask*` of the calling context (it reads the FreeRTOS application task tag — the reason `configUSE_APPLICATION_TASK_TAG = 1` is required). Useful in shared code that behaves differently per task.
+`AppTask::GetCurrent()` returns the `AppTask*` of the calling context (it reads the FreeRTOS application task tag — the reason `configUSE_APPLICATION_TASK_TAG = 1` is required). Useful in shared code that behaves differently per task. `GetName()` returns the name given to the constructor.
+
+### `WatchdogTask`
+
+Refreshes a hardware watchdog (an `IWatchdog`, e.g. `StHalIwdg`) only while the system is alive. It's compiled only with one of two defines in `DevCfgUsr.h`; defining both is an `#error`:
+
+- **`WATCHDOG_STRICT`** — `WatchdogTask` is a task with period `WATCHDOG_TASK_PERIOD_MS` (default 100 ms) at the highest priority below the timer task, so busy tasks don't delay the refresh. A task is monitored from its first `Report(task, timeout_ms)`, and the watchdog is refreshed only while every monitored task reports again within its own `timeout_ms`. An event-driven task reports by itself on every timer message, with `WATCHDOG_TIMER_PERIODS` (default 4) timer periods as its limit; `StopTimer()` stops its monitoring until the next timer message. A task without a timer can wait for a message forever, so it isn't monitored. A loop-mode task is monitored only if its `Loop()` reports, with a limit of its own: `watchdog.Report(*this, 500u);` (`AppTask::watchdog` is a protected static reference to `WatchdogTask`, bound before `main()`, so a static object's constructor can't use it), guarded with `#if defined(WATCHDOG_STRICT)`, because relaxed mode has no `Report()`. A task reports only for itself. When a task stops reporting, the optional callback gets the task (`AppTask*`, its name is `GetName()`) once, and the watchdog isn't refreshed anymore, so the MCU resets. A task stuck in a loop, a deadlock, a task that exited on an error, and a task that keeps the CPU so busy that a monitored task of lower priority can't report all cause a reset. Strict mode is for tasks that never block for long: a task that can block for a long time has to be a state machine, so it keeps reporting. Mind priorities too: while a task runs for a long time, monitored tasks of lower priority get no CPU and stop reporting. The watchdog is started when the last task has finished `Setup()` (the driver's `Start()` is called once; a second `WatchdogTask::Start()` only refreshes), so its timeout doesn't have to cover the start-up, but a hang during start-up isn't caught.
+- **`WATCHDOG_RELAXED`** — `WatchdogTask` isn't a task, only a timer with period `WATCHDOG_TASK_PERIOD_MS`. `InitTask()` creates and starts it, also before the scheduler starts; the first timer callback starts the watchdog, and every callback refreshes it. It doesn't depend on any other task, so a task stuck in a loop or blocked for a long time doesn't cause a reset. A crash does: a fault, interrupts disabled for good, a stopped scheduler or timer task, also during start-up.
+
+```cpp
+static StHalIwdg wdt(hiwdg, MX_IWDG_Init);                 // IWDG configured in CubeMX
+WatchdogTask::GetInstance().InitTask(wdt, StuckCallback);  // strict: callback is optional
+WatchdogTask::GetInstance().InitTask(wdt);                 // relaxed
+```
+
+`InitTask()` doesn't start the watchdog. Its timeout has to be well above `WATCHDOG_TASK_PERIOD_MS`. `WATCHDOG_MAX_TASKS` (default 8) is the size of the table of monitored tasks in strict mode; `Break()` is called if it's full.
 
 ---
 ## Building Interactive Applications
@@ -847,6 +862,7 @@ bool done = uart.IsTxComplete();
 **`ITouchscreen`** — `IsTouched()`, `GetXY()`, `GetRawXY()`, `SetRotation()`, `SetCalibrationConsts()`; shares the `Rotation` enum with `IDisplay`.
 **`IDisplay`** — the low-level pixel interface implemented by the LCD drivers and consumed by `DisplayDrv`.
 **`IPwm`** — PWM channel control: `SetFrequency()`, `SetDutyCycle()` (duty as a fraction of 65535), `StartPwm()`/`StopPwm()`, plus `GetFrequency()`/`GetDutyCycle()`. `SoundDrv` drives the buzzer through it.
+**`IWatchdog`** — hardware watchdog: `Init()` (prepares the driver, doesn't start the watchdog), `Start()` (once started, it can't be stopped), `Refresh()`, and `IsResetCause()` (whether the last reset came from this watchdog). `WatchdogTask` refreshes it.
 **`ICallback`** — a one-method interface (`virtual void Callback(void* ptr) = 0`) for objects that accept typed callbacks without a function pointer.
 
 ### MCU Peripheral Drivers
@@ -865,6 +881,7 @@ StHalUart uart(huart2);                            // UART_HandleTypeDef&
 - **`StHalSpi`** — blocking + DMA SPI; 8/16-bit transfers, TX/RX-only modes, manual CS for display streaming.
 - **`StHalUart`** — blocking UART with configurable timeouts.
 - **`StHalPwm`** — `IPwm` over an STM32 timer channel: `StHalPwm(TIM_HandleTypeDef&, channel)`. It assumes the timer and channel are configured for PWM in STM32CubeMX (as with the other HAL drivers); frequency and duty changes then poke the timer registers directly (`PSC`/`ARR`/`CCR`), and it derives the prescaler so the period always fits a 16-bit auto-reload, keeping the math identical across 16- and 32-bit timers.
+- **`StHalIwdg`** — `IWatchdog` over the STM32 independent watchdog: `StHalIwdg(IWDG_HandleTypeDef&, MX_IWDG_Init)`. The timeout (prescaler and reload) is configured in STM32CubeMX. The CubeMX init function configures and starts the watchdog in one step, so the driver gets it as a parameter and calls it in `Start()`; on families with two watchdogs, pass `MX_IWDG1_Init`. Check "Do Not Generate Function Call" for it (Project Manager → Advanced Settings) so `main()` doesn't start the watchdog. `Init()` freezes the watchdog while a debugger halts the core. `IsResetCause()` reads the IWDG reset flag, which stays set until the application clears the flags with `__HAL_RCC_CLEAR_RESET_FLAGS()`. The watchdog runs from the internal low-speed oscillator, whose frequency varies by tens of percent between parts and with temperature (on STM32F4, 17–47 kHz around 32 kHz), and so does the timeout.
 
 **`DwtCycleCounter`** — cycle-accurate profiling via the Cortex-M DWT unit. It compiles automatically when the MCU's CMSIS headers expose the DWT cycle-counter registers (the necessary `DWT`/`CoreDebug` symbols), and is a no-op otherwise — there's no enable flag to set. On Cortex-M7 it also performs the required DWT register unlock; on other cores that step is skipped.
 
@@ -1056,13 +1073,15 @@ ctest --output-on-failure
 
 A Visual Studio generator builds several configurations in one folder: build with `cmake --build build --config Release` and run `ctest -C Release --output-on-failure`; the programs are then in `build/Release/`. Without `-C`, ctest reports that no tests were found.
 
-When everything works, ctest ends with `100% tests passed, 0 tests failed out of 9`, after about 40 seconds (`ctest -j4` runs four tests at a time). `ctest -R Draw16` runs only the tests whose names match, and `--output-on-failure` prints the output of a failed test. Each program can also be run on its own, as below.
+When everything works, ctest ends with `100% tests passed, 0 tests failed out of 15`, after about 40 seconds (`ctest -j4` runs four tests at a time). `ctest -R Draw16` runs only the tests whose names match, and `--output-on-failure` prints the output of a failed test. Each program can also be run on its own, as below.
 
 | Test | What it checks |
 |---|---|
 | `Draw24`, `Draw16` | Every visual object, including the UI widgets, in 24-bit and 16-bit colour. Each object is drawn line by line with `DrawInBufW` into a picture; then `DrawInBufW` through narrow windows (as in update areas and list edges) and `DrawInBufH`, full height and through windows, must give exactly the same rows and columns, without writing outside the buffer. `Line`, `Triangle`, `Box`, `ShadowBox`, the three text objects, `Image`, `ImageBinary`, `TiledMap` and `VisList` clipping are also compared with reference pictures written in the test |
 | `ModesBoth`, `ModesTB`, `ModesLR` | The update mode options. Built three times: with both modes, with only `USE_UPDATE_TOP_BOTTOM`, with only `USE_UPDATE_LEFT_RIGHT`. A single-mode build doesn't compile if any visual object class still has the other mode's draw function, and must draw a scene with every class exactly as the build with both modes does |
 | `DisplayBoth`, `DisplayMulti`, `DisplayTB`, `DisplayLR` | The real `DisplayDrv` with its task, drawing into `VirtualDisplay` (an `IDisplay` in memory): all four rotations in each update mode, full frames and redraws through update areas (one area, and `MULTIPLE_UPDATE_AREAS`), and an `AppTask` whose timer moves an object. Every frame is compared with a picture of the same objects drawn outside `DisplayDrv`, and saved as a PNG file in `build/png/` |
+| `AppTask`, `AppTaskStrict` | An `AppTask` whose `TimerExpired()` blocks for 30 timer periods, like a long SD card operation. Messages sent to it meanwhile must all be accepted and processed, the skipped ticks must be reported in `missed_cnt`, and there must be no burst of `TimerExpired()` calls afterwards. `AppTaskStrict` is built with `APPTASK_TIMER_STRICT`: the first skipped tick during the block has to call `Break()` from `AppTask.cpp`, and nothing before the block may |
+| `Watchdog`, `WatchdogSlow`, `WatchdogLoop`, `WatchdogRelaxed` | `WatchdogTask` with a driver that counts starts and refreshes, built with `WATCHDOG_STRICT` and with `WATCHDOG_RELAXED`. The driver is started once, after the scheduler, and isn't refreshed before. Strict: timer tasks and a loop task that report keep the refreshes going, a stopped timer and a task without timer aren't monitored; a timer task blocked too long (`WatchdogSlow`) or a loop task that stops reporting (`WatchdogLoop`) stops the refreshes and the callback gets that task. Relaxed: one refresh per period, also while a task is blocked |
 
 `TestDraw` also runs one part at a time, and `VERBOSE=1` in the environment prints details of a mismatch: `build/TestDraw16 hv_box`. With an unknown part name it lists the parts. A failed part prints a line such as `Box ... H 204400 columns 27974 wrong ...` and `first mismatch: Box 1x1 fill 0 border 1`, the object to look at first.
 
@@ -1154,6 +1173,7 @@ All settings live in your `DevCfgUsr.h`. Defaults shown are what `DevCfg.h` appl
 | `FREERTOS_WRAPPER` / `STD_RTOS_WRAPPER` | — (one required) | Selects the RTOS wrapper: FreeRTOS, or C++ standard library threads for running on a PC. Read by `DevCfgRtos.h`, which `#error`s if no wrapper is defined |
 | `USE_UPDATE_TOP_BOTTOM` / `USE_UPDATE_LEFT_RIGHT` | — (at least one required) | Display update modes compiled in. `USE_UPDATE_TOP_BOTTOM` compiles every object's `DrawInBufW`, `USE_UPDATE_LEFT_RIGHT` its `DrawInBufH`. With both, `DisplayDrv::SetUpdateMode()` selects one at run time; with one, that mode is always used. `DevCfg.h` `#error`s if neither is defined |
 | `Break()` | no-op if undefined | Fatal-error hook DevCore calls on an unrecoverable condition. Define in your config (e.g. `asm volatile("bkpt #0")` on ARM, or an assert/reset). `DevCfg.h` makes it a no-op if you leave it undefined |
+| `APPTASK_TIMER_STRICT` | off | A timer task has to process every timer tick before the next one, otherwise `Break()` is called. Without it, skipped ticks are counted in `missed_cnt` |
 | `DISPLAY_MAX_BUF_LEN` | 320 | Pixels in each of the two display line buffers. Set to the longest scan line: normally the screen width, but because `UPDATE_LEFT_RIGHT` rotates the panel it must cover `max(width, height)`. For ILI9488 with `COLOR_16BIT`, multiply by 3/2 (the in-place 18-bit expansion). `InitTask` traps at start-up if it's too small |
 | `COLOR_24BIT` / `COLOR_16BIT` / `COLOR_3BIT` | `COLOR_16BIT` | Compile-time `color_t` type used by the whole framework |
 | `UPDATE_AREA_ENABLED` | off | Redraw only invalidated regions instead of the full screen. With one area, `UpdateDisplay()` draws only if something was invalidated since the last frame. Without it, `InvalidateArea` does nothing and every `UpdateDisplay()` redraws the whole screen |
@@ -1166,7 +1186,12 @@ All settings live in your `DevCfgUsr.h`. Defaults shown are what `DevCfg.h` appl
 | `SOUNDDRV_ENABLED` | off | Compile in the `SoundDrv` task |
 | `DISPLAY_DRV_TASK_STACK_SIZE` | 1024 | `DisplayDrv` stack (words) |
 | `DISPLAY_DRV_TASK_PRIORITY` | idle+1 | `DisplayDrv` priority |
-| `SOUND_DRV_TASK_STACK_SIZE` / `SOUND_DRV_TASK_PRIORITY` | min / idle+3 | `SoundDrv` |
+| `SOUND_DRV_TASK_STACK_SIZE` / `SOUND_DRV_TASK_PRIORITY` | min / idle+2 | `SoundDrv` |
+| `WATCHDOG_STRICT` / `WATCHDOG_RELAXED` | off | Compile in `WatchdogTask`: every monitored task has to report, or only crashes cause a reset. Not both |
+| `WATCHDOG_TASK_PERIOD_MS` | 100 | Strict: how often `WatchdogTask` checks the tasks and refreshes; relaxed: refresh timer period. The watchdog timeout has to be well above it |
+| `WATCHDOG_TIMER_PERIODS` | 4 | Strict: a timer task has to report within this number of its timer periods. Above 2: a task waits for a timer message up to two periods |
+| `WATCHDOG_MAX_TASKS` | 8 | Strict: size of the table of monitored tasks |
+| `WATCHDOG_TASK_STACK_SIZE` / `WATCHDOG_TASK_PRIORITY` | min / max−2 | Strict: `WatchdogTask`, just below the timer task |
 
 Two macros in `DevCfgUsrExample.h` — `APPLICATION_TASK_STACK_SIZE` and `APPLICATION_TASK_PRIORITY` — are **conventions for your own tasks**, not framework inputs; DevCore never reads them.
 
@@ -1184,15 +1209,16 @@ DevCore/
 ├── DevCfgUsrExample.h    Example user config → copy to your project as DevCfgUsr.h
 ├── DevCfg.h / .cpp       Config hub: includes HAL, user config, color_t, global new/delete
 │
-├── Framework/            AppTask (task base class) · Result (error type)
+├── Framework/            AppTask (task base class) · Result (error type) · WatchdogTask
 ├── FreeRtosWrapper/      Rtos · RtosQueue · RtosMutex · RtosRecursiveMutex ·
 │                         RtosSemaphore · RtosTimer · RtosTick
 ├── StdRtosWrapper/       The same classes on C++ std threads (for running on a PC)
 │
-├── Interfaces/           IGpio · IIic · ISpi · IUart · IPwm · IDisplay ·
+├── Interfaces/           IGpio · IIic · ISpi · IUart · IPwm · IWatchdog · IDisplay ·
 │                         ITouchscreen · ICallback
 ├── Drivers/              StHalGpio · StHalIic · StHalIicThreadSafe · StHalSpi ·
-│                         StHalUart · StHalPwm · DwtCycleCounter   (STM32 HAL impls)
+│                         StHalUart · StHalPwm · StHalIwdg · DwtCycleCounter
+│                         (STM32 HAL impls)
 ├── Libraries/            BoschBME280 · Mlx90614 · Vl53l0x · Tcs34725 · Eeprom24 · FramMB85
 │
 ├── Display/              DisplayDrv (render task)
@@ -1209,7 +1235,8 @@ DevCore/
 │                                                             exploratory; UiButton most ready)
 ├── Tasks/                ButtonDrv · SoundDrv
 ├── Tests/                PC tests (CMake): TestDraw · TestModes · TestDisplay ·
-│                         VirtualDisplay (IDisplay in memory, PNG output)
+│                         TestAppTask · TestWatchdog · VirtualDisplay (IDisplay in memory,
+│                         PNG output)
 └── Math/                 CircularBuffer · FIFO · RollingAverage · MedianListFilter ·
                           MedianSortFilter · Hysteresis · Crc32
 ```

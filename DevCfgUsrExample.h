@@ -80,6 +80,30 @@
 //#define DISPLAY_DEBUG_INFO_FONT  Font_4x6
 
 // *****************************************************************************
+// ***   Watchdog   ************************************************************
+// *****************************************************************************
+
+// One of them, not both: every monitored task has to report in time, or only a
+// crash causes reset. See WatchdogTask. Usually in Release build only.
+//#if !defined(DEBUG)
+//  #define WATCHDOG_STRICT
+//  #define WATCHDOG_RELAXED
+//#endif
+// Watchdog check(strict) or refresh(relaxed) period
+//#define WATCHDOG_TASK_PERIOD_MS (100u)
+// Strict: a timer task has to report within this number of its timer periods
+//#define WATCHDOG_TIMER_PERIODS (4u)
+
+// *****************************************************************************
+// ***   AppTask timer   *******************************************************
+// *****************************************************************************
+
+// A timer task has to process every timer tick before the next one: a tick
+// that comes while the previous timer message is still in the queue calls
+// Break(). Without it such ticks are counted and passed as missed_cnt.
+//#define APPTASK_TIMER_STRICT
+
+// *****************************************************************************
 // ***   Break() macro   *******************************************************
 // *****************************************************************************
 

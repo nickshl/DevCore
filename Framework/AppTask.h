@@ -63,6 +63,11 @@
 // function should be used
 typedef Result (*CallbackPtr)(void* obj_ptr, void* ptr);
 
+#if defined(WATCHDOG_STRICT)
+// Forward declaration: WatchdogTask.h includes AppTask.h
+class WatchdogTask;
+#endif
+
 // *****************************************************************************
 // * AppTask class. This class is wrapper for call C++ function from class. ****
 // *****************************************************************************
@@ -87,14 +92,26 @@ class AppTask
     // *************************************************************************
     // ***   StartTimer function   *********************************************
     // *************************************************************************
-    Result StartTimer() {return ((GetCurrent() == this) ? timer.Start() : (Result)Result::ERR_CANNOT_EXECUTE);}
+    Result StartTimer();
 
     // *************************************************************************
     // ***   StopTimer function   **********************************************
     // *************************************************************************
-    Result StopTimer() {return ((GetCurrent() == this) ? timer.Stop() : (Result)Result::ERR_CANNOT_EXECUTE);}
+    // With WATCHDOG_STRICT task isn't monitored until timer is started again
+    Result StopTimer();
+
+    // *************************************************************************
+    // ***   GetName function   ************************************************
+    // *************************************************************************
+    const char* GetName() const {return task_name;}
 
   protected:
+#if defined(WATCHDOG_STRICT)
+    // Watchdog task for reports: watchdog.Report(*this, timeout_ms). Bound
+    // before main(), so it can't be used by constructors of static objects.
+    static WatchdogTask& watchdog;
+#endif
+
     // *************************************************************************
     // ***   Constructor   *****************************************************
     // *************************************************************************
@@ -185,8 +202,15 @@ class AppTask
     RtosTimer timer;
     // Flag indicates that timer control message have to be priority
     bool timer_priority = false;
-    // How many times timer skipped call because of the queue error
+    // Flag indicates that timer control message is in the control queue. Only
+    // one timer message can be there: timer ticks while it waits are counted
+    // in timer_skip_cnt instead of filling the queue.
+    bool timer_msg_pending = false;
+    // How many timer ticks were skipped since last timer message was sent
     uint32_t timer_skip_cnt = 0u;
+    // How long IntLoop() waits for a control message: two timer periods while
+    // the timer runs, forever while it is stopped. Changed only by the task.
+    uint32_t ctrl_wait_ms = UINT32_MAX;
 
     // Task stack size
     uint16_t stack_size;
@@ -218,7 +242,8 @@ class AppTask
     // *************************************************************************
     // ***   Change counter   **************************************************
     // *************************************************************************
-    static void ChangeCnt(bool is_up);
+    // Returns new counter value
+    static uint32_t ChangeCnt(bool is_up);
 
     // *************************************************************************
     // ***   Get counter   *****************************************************

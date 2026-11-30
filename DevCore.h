@@ -68,8 +68,10 @@
 // *****************************************************************************
 #include "Framework/Result.h"
 #include "Framework/AppTask.h"
+#include "Framework/WatchdogTask.h"
 
 // ***   Interfaces Headers   **************************************************
+#include "Interfaces/IWatchdog.h"
 #include "Interfaces/ICallback.h"
 #include "Interfaces/IDisplay.h"
 #include "Interfaces/IGpio.h"
@@ -112,6 +114,7 @@
 #include "Drivers/StHalSpi.h"
 #include "Drivers/StHalUart.h"
 #include "Drivers/StHalPwm.h"
+#include "Drivers/StHalIwdg.h"
 
 // ***   Libraries Headers   ***************************************************
 #include "Libraries/BoschBME280.h"
