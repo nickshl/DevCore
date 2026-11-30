@@ -1254,7 +1254,7 @@ Ideas that aren't implemented yet:
 
 ## License & Supporting DevCore
 
-DevCore is free software under the **BSD-3-Clause license** (below). You can use it in personal, open-source, or **commercial** products with no obligation beyond keeping the copyright notice. The two notes below are **requests, not requirements** — nothing in them is a condition of the license.
+DevCore is free software under the **BSD-3-Clause license** (below, and in [LICENSE](LICENSE)). You can use it in personal, open-source, or **commercial** products with no obligation beyond keeping the copyright notice. The two notes below are **requests, not requirements** — nothing in them is a condition of the license.
 
 **Please consider contributing back.** DevCore is hosted on GitHub, so contributing is as simple as opening a pull request. New **hardware drivers** (for other MCUs/architectures) and **RTOS wrappers** (for RTOSes other than FreeRTOS) are especially valuable — they extend DevCore to platforms others are trying to reach, and they're exactly the kind of work the framework's portable design is meant to invite. Bug fixes and improvements are welcome too.
 
